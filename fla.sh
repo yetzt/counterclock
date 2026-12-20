@@ -4,7 +4,11 @@ set -eu
 
 FQBN=${FQBN:-m5stack:esp32:m5stack_stopwatch}
 SKETCH_DIR=${SKETCH_DIR:-$(CDPATH= cd "$(dirname "$0")" && pwd)}
-BUILD_DIR=${BUILD_DIR:-${TMPDIR:-/tmp}/counterclock-arduino-build}
+TMP_ROOT=$(CDPATH= cd -P "${TMPDIR:-/tmp}" && pwd -P)
+BUILD_DIR=${BUILD_DIR:-${TMP_ROOT%/}/counterclock-arduino-build}
+FRESH=0
+DEBUG=0
+JOBS=0
 PORT=${PORT:-}
 COMPILE_ONLY=0
 
@@ -18,11 +22,14 @@ Options:
   -p, --port PORT       Serial port to upload to, for example /dev/cu.usbmodem1101
   -b, --fqbn FQBN       Arduino board FQBN (default: $FQBN)
   -c, --compile-only    Compile without uploading
+  -j, --jobs N          Parallel compiler jobs (0: automatic, 1: serial)
+      --fresh           Use a temporary build directory for this run
+      --debug           Enable Arduino CLI debug logs during compilation
   -h, --help            Show this help
 
 Environment:
   ARDUINO_CLI           Path to arduino-cli
-  ARDUINO_LIBRARIES     Path to Arduino libraries
+  ARDUINO_LIBRARIES     Parent directory of M5Unified, M5GFX and M5PM1
   BUILD_DIR             Build output directory (default: $BUILD_DIR)
   PORT                  Serial port, same as --port
   FQBN                  Board FQBN, same as --fqbn
@@ -31,6 +38,21 @@ EOF
 
 while [ "$#" -gt 0 ]; do
 	case "$1" in
+		--fresh)
+			FRESH=1
+			shift
+			;;
+		--debug)
+			DEBUG=1
+			shift
+			;;
+		-j|--jobs)
+			case "${2:-}" in
+				''|*[!0-9]*) echo "Expected a non-negative integer after $1" >&2; exit 2 ;;
+			esac
+			JOBS=$2
+			shift 2
+			;;
 		-p|--port)
 			if [ "$#" -lt 2 ]; then
 				echo "Missing value for $1" >&2
@@ -75,10 +97,10 @@ find_arduino_cli() {
 	fi
 
 	for candidate in \
-		"/Applications/Arduino IDE.app/Contents/Resources/app/lib/backend/resources/arduino-cli" \
-		"/opt/arduino-ide/resources/app/lib/backend/resources/arduino-cli" \
+		"/opt/homebrew/bin/arduino-cli" \
 		"/usr/local/bin/arduino-cli" \
-		"/opt/homebrew/bin/arduino-cli"
+		"/opt/arduino-ide/resources/app/lib/backend/resources/arduino-cli" \
+		"/Applications/Arduino IDE.app/Contents/Resources/app/lib/backend/resources/arduino-cli"
 	do
 		if [ -x "$candidate" ]; then
 			printf '%s\n' "$candidate"
@@ -98,9 +120,10 @@ find_libraries() {
 
 	for candidate in \
 		"$HOME/Library/Arduino/libraries" \
-		"$HOME/Arduino/libraries"
+		"$HOME/Arduino/libraries" \
+		"$HOME/Documents/Arduino/libraries"
 	do
-		if [ -d "$candidate" ]; then
+		if [ -d "$candidate/M5Unified" ] && [ -d "$candidate/M5GFX" ] && [ -d "$candidate/M5PM1" ]; then
 			printf '%s\n' "$candidate"
 			return
 		fi
@@ -128,21 +151,36 @@ first_existing_port() {
 ARDUINO_CLI_PATH=$(find_arduino_cli)
 LIBRARIES=$(find_libraries)
 
+if [ "$FRESH" -eq 1 ]; then
+	BUILD_DIR=$(mktemp -d "${TMP_ROOT%/}/counterclock-build.XXXXXXXX")
+	trap 'rm -rf -- "$BUILD_DIR"' EXIT
+fi
+
 compile_cmd() {
-	if [ -n "$LIBRARIES" ]; then
-		"$ARDUINO_CLI_PATH" compile --fqbn "$FQBN" --libraries "$LIBRARIES" --build-path "$BUILD_DIR" "$SKETCH_DIR"
-	else
-		"$ARDUINO_CLI_PATH" compile --fqbn "$FQBN" --build-path "$BUILD_DIR" "$SKETCH_DIR"
+	# Reusing Arduino CLI's include cache can stall library discovery.
+	# Keep the compiled sketch, libraries and core for incremental builds.
+	if [ -f "$BUILD_DIR/build.options.json" ] && [ -f "$BUILD_DIR/includes.cache" ]; then
+		rm -f -- "$BUILD_DIR/includes.cache"
 	fi
+	set -- compile --fqbn "$FQBN" --build-path "$BUILD_DIR" --jobs "$JOBS"
+	if [ "$DEBUG" -eq 1 ]; then
+		set -- "$@" -v --log --log-level debug
+	fi
+	if [ -n "$LIBRARIES" ]; then
+		for lib in M5Unified M5GFX M5PM1; do
+			echo "Library: $LIBRARIES/$lib"
+			set -- "$@" --library "$LIBRARIES/$lib"
+		done
+	else
+		echo "Libraries: arduino-cli defaults"
+	fi
+	"$ARDUINO_CLI_PATH" "$@" "$SKETCH_DIR"
+	echo "Compilation complete"
 }
 
 echo "Compiling $SKETCH_DIR"
 echo "Board: $FQBN"
-if [ -n "$LIBRARIES" ]; then
-	echo "Libraries: $LIBRARIES"
-else
-	echo "Libraries: arduino-cli defaults"
-fi
+echo "Build directory: $BUILD_DIR"
 compile_cmd
 
 if [ "$COMPILE_ONLY" -eq 1 ]; then
