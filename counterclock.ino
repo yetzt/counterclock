@@ -1283,10 +1283,10 @@ namespace {
 		drawCounterClockText("CLOCK", 280, COLOR_PURPLE, 11);
 		canvas.pushSprite(0, 0);
 		rollingWhistle();
-		const uint32_t splashEndsAt = millis() + 1000;
+		const uint32_t splashEndsAt = millis() + 1500;
 		while (millis() < splashEndsAt) {
 			updateFeedback();
-			delay(5);
+			delay(100);
 		}
 	};
 
