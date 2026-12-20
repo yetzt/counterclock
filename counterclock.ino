@@ -113,7 +113,7 @@ namespace {
 		bool previous = false;
 		bool swipeUp = false;
 		bool swipeDown = false;
-		bool toggleTone = false;
+		bool cycleVolume = false;
 		bool toggleBuzz = false;
 		int teamTimeout = -1;
 		int teamReview = -1;
@@ -154,7 +154,9 @@ namespace {
 	int reviewTeam = -1;
 	bool pendingSelection = false;
 	bool pendingReviewRetained = false;
-	bool toneEnabled = true;
+
+	enum class Volume : uint8_t { MUTED = 0, NORMAL = 127, LOUD = 250 };
+	Volume volume = Volume::NORMAL;
 	bool buzzEnabled = true;
 
 	// active and queued feedback patterns plus screen-flash state
@@ -296,7 +298,7 @@ namespace {
 
 		// play this step, then start the next queued signal when complete
 		M5.Power.setVibration(buzzEnabled ? levels[feedbackStep] : 0);
-		if (toneEnabled && tones[feedbackStep]) {
+		if (volume != Volume::MUTED && tones[feedbackStep]) {
 			M5.Speaker.tone(tones[feedbackStep], times[feedbackStep], 0, true);
 		} else {
 			M5.Speaker.stop(0);
@@ -411,7 +413,7 @@ namespace {
 					touchStartX < (TONE_TOUCH_X+20) + FEEDBACK_TOUCH_SIZE &&
 					touchStartY >= (TONE_TOUCH_Y-20) &&
 					touchStartY < (TONE_TOUCH_Y+20) + FEEDBACK_TOUCH_SIZE) {
-				input.toggleTone = true;
+				input.cycleVolume = true;
 				touchHoldHandled = true;
 			} else if (adjustmentOverlay == AdjustmentOverlay::NONE &&
 								heldFor >= FEEDBACK_HOLD_MS &&
@@ -493,11 +495,16 @@ namespace {
 	// apply tone and vibration toggles, with feedback flash
 	void updateFeedbackSettings(const Input& input) {
 		if (adjustmentOverlay != AdjustmentOverlay::NONE) return;
-		if (input.toggleTone) {
-			toneEnabled = !toneEnabled;
-			screenFlashColor = toneEnabled ? GREEN : RED;
+		if (input.cycleVolume) {
+			switch (volume) {
+				case Volume::MUTED:  volume = Volume::NORMAL; break;
+				case Volume::NORMAL: volume = Volume::LOUD; break;
+				case Volume::LOUD:   volume = Volume::MUTED; break;
+			}
+			M5.Speaker.setVolume(static_cast<uint8_t>(volume));
+			screenFlashColor = volume == Volume::MUTED ? RED : GREEN;
 			screenFlashUntil = millis() + 350;
-			if (toneEnabled) {
+			if (volume != Volume::MUTED) {
 				M5.Speaker.tone(1000, 120);
 			} else {
 				M5.Speaker.stop();
@@ -950,10 +957,12 @@ namespace {
 		constexpr int toneWidth = 18;
 		constexpr int buzzWidth = 17;
 		constexpr int iconHeight = 16;
-		const uint16_t toneColor = toneEnabled ? COLOR_MINT : COLOR_DARK;
+		const auto* toneIcon = volume == Volume::MUTED ? tone_off :
+		                       volume == Volume::NORMAL ? tone_normal : tone_on;
+		const uint16_t toneColor = volume == Volume::MUTED ? COLOR_DARK : COLOR_MINT;
 		const uint16_t buzzColor = buzzEnabled ? COLOR_MINT : COLOR_DARK;
 
-		drawBitmap(TONE_TOUCH_X + 12, TONE_TOUCH_Y + 14, toneEnabled ? tone_on : tone_off, toneWidth, iconHeight, iconScale, toneColor);
+		drawBitmap(TONE_TOUCH_X + 12, TONE_TOUCH_Y + 14, toneIcon, toneWidth, iconHeight, iconScale, toneColor);
 		drawBitmap(BUZZ_TOUCH_X + 13, BUZZ_TOUCH_Y + 14, buzz_on, buzzWidth, iconHeight, iconScale, buzzColor);
 		if (!buzzEnabled) {
 			drawBitmap(BUZZ_TOUCH_X + 13, BUZZ_TOUCH_Y + 29, buzz_off, buzzWidth, 1, iconScale, COLOR_PINK);
@@ -1310,7 +1319,11 @@ void setup() {
 	pm1.setSingleResetDisable(false);
 
 	Serial.begin(115200);
-	M5.Speaker.setVolume(220);
+
+	// Give the audio hardware time to stabilize before the splash whistle.
+	M5.Speaker.begin();
+	M5.Speaker.setVolume(static_cast<uint8_t>(volume));
+	delay(100);
 
 	// create the full-screen sprite used for flicker-free drawing
 	M5.Display.setRotation(0);

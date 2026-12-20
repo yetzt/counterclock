@@ -50,7 +50,8 @@ Holding the left button for 3 seconds will turn the device to sleep. This will r
 	* Holding the Period Clock time will open an interface to adjust it
 	* Holding the Perdiod and Jam number will open an interface to adjust them
 	* Holding the Real Time clock will open an interface to change it
-* Vibration / Sound signals can be toggled by holding their respective icons
+* Hold the speaker icon to cycle through normal (one wave), loud (two waves), and mute (crossed-out speaker). The stopwatch starts at normal volume.
+* Hold the vibration icon to toggle vibration independently.
 
 ### Automatic Actions
 
@@ -72,7 +73,7 @@ Holding the left button for 3 seconds will turn the device to sleep. This will r
 ### Signals
 
 The Stopwatch provides signals the Jam timer in the form of tones and vibrations resembling the appropriate whistle signals.
-These can be individually toggled on and off by holding the corresponding icons on the screen.
+Hold the corresponding icons to change the volume or toggle vibration.
 
 Additionally there are some convenient time warning signals:
 
