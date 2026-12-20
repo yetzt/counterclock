@@ -1293,9 +1293,17 @@ namespace {
 
 // initialize hardware, the display canvas, and the initial game state
 void setup() {
+
+	// initial delay to avoid power rail stress after cold boot
+	delay(250);
+
 	auto config = M5.config();
 	config.internal_spk = true;
 	M5.begin(config);
+
+	// set initial brightness, delay to avoid power stress
+	M5.Display.setBrightness(255);
+	delay(100);
 
 	// Initialize M5PM1
 	pm1.begin(&M5.In_I2C, M5PM1_DEFAULT_ADDR, M5PM1_I2C_FREQ_100K);
