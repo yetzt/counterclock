@@ -907,10 +907,14 @@ namespace {
 	// draw battery icon
 	void drawBatteryIcon() {
 		const int batteryLevel = constrain(M5.Power.getBatteryLevel(), 0, 100);
-		const bool charging = M5.Power.isCharging();
+		const bool charging = M5.Power.isCharging() == m5::Power_Class::is_charging;
 		constexpr int width = 34;
 		constexpr int height = 16;
-		const int x = (canvas.width() - width) / 2;
+		constexpr int boltWidth = 12;
+		constexpr int boltHeight = 20;
+		constexpr int gap = 4;
+		const int totalWidth = width + (charging ? gap + boltWidth : 0);
+		const int x = (canvas.width() - totalWidth) / 2;
 		constexpr int y = 30;
 
 		// hide every other frame when the battery is critically low
@@ -929,12 +933,9 @@ namespace {
 			canvas.fillRect(x + 3, y + 3, fillWidth, height - 6, color);
 		}
 
-		// mark charging with a plus sign
 		if (charging) {
-			canvas.setFont(&CounterClockFont); // fixme: bitmap
-			canvas.setTextFont(1);
-			canvas.setTextColor(BLACK);
-			canvas.drawString("+", x + (width - 4) / 2, y + height / 2);
+			canvas.drawBitmap(x + width + gap, y + (height - boltHeight) / 2,
+			                  charging_bolt, boltWidth, boltHeight, YELLOW);
 		}
 	};
 
