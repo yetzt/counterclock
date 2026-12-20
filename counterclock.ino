@@ -1,6 +1,7 @@
 #include <M5Unified.h>
 #include <M5PM1.h>
 #include <Wire.h>
+#include <esp_sleep.h>
 
 #include "CounterClockTimer.h"
 #include "CounterClockFont.h"
@@ -15,7 +16,10 @@ namespace {
 		pm1.setLdoEnable(true);       // L1 ON
 		pm1.ldoSetPowerHold(true);    // Hold L1 power
 		pm1.setLedEnLevel(true);      // Keep LED enabled
-		pm1.shutdown();               // M5PM1 enters sleep (L1 stays on)
+		// Put the ESP32 to sleep while the M5PM1 cuts main power.
+		if (pm1.shutdown() == M5PM1_OK) {
+			esp_deep_sleep_start();
+		}
 	}
 
 	// clock durations and timeout limits
