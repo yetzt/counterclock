@@ -40,26 +40,18 @@ namespace {
 	constexpr uint16_t COLOR_GRAY = 0x8410;
 
 	// touch target positions, sizes, and hold durations
-	constexpr int FEEDBACK_TOUCH_SIZE = 100;
-	constexpr int TONE_TOUCH_X = 64;
-	constexpr int TONE_TOUCH_Y = 76;
-	constexpr int BRIGHTNESS_X = TONE_TOUCH_X + 30;
+	constexpr int VOLUME_X = 94;
+	constexpr int BUZZ_X = 372;
+	constexpr int TOP_BUTTON_Y = 106;
+	constexpr int BRIGHTNESS_X = VOLUME_X;
 	constexpr int BRIGHTNESS_Y = 362;
 	constexpr int BRIGHTNESS_TOP = 334;
-	constexpr int BUZZ_TOUCH_X = 342;
-	constexpr int BUZZ_TOUCH_Y = 76;
-	constexpr uint32_t FEEDBACK_HOLD_MS = 500;
-	constexpr uint32_t TEAM_ICON_HOLD_MS = 500;
+	constexpr int SETTING_HALF_SIZE = 64;
+	constexpr uint32_t HOLD_MS = 500;
 	constexpr uint32_t SLEEP_HOLD_PROMPT_MS = 1000;
 	constexpr uint32_t SLEEP_HOLD_TRIGGER_MS = 3000;
 	constexpr int TEAM_LEFT_X = 56;
 	constexpr int TEAM_RIGHT_X = 410;
-	constexpr int TEAM_TOUCH_RADIUS = 36;
-	constexpr int REVIEW_TOUCH_RADIUS = 52;
-	constexpr int TIMEOUT_TOUCH_TOP = 134;
-	constexpr int TIMEOUT_TOUCH_BOTTOM = 282;
-	constexpr int REVIEW_TOUCH_TOP = 276;
-	constexpr int REVIEW_TOUCH_BOTTOM = 372;
 	constexpr int FIVE_SECOND_BUTTON_X = 210;
 	constexpr int FIVE_SECOND_BUTTON_Y = 325;
 	constexpr int FIVE_SECOND_BUTTON_WIDTH = 60;
@@ -175,6 +167,12 @@ namespace {
 	uint32_t screenFlashUntil = 0;
 
 	// touch gesture tracking and one-shot warning state
+	enum class HoldTarget {
+		NONE, VOLUME, VIBRATION, BRIGHTNESS, LEFT_TIMEOUT, RIGHT_TIMEOUT,
+		LEFT_REVIEW, RIGHT_REVIEW, PERIOD_CLOCK, GAME_NUMBERS, RTC_TIME
+	};
+	HoldTarget pressedTarget = HoldTarget::NONE;
+	uint32_t holdStartedAt = 0;
 	bool touchStarted = false;
 	bool touchHoldHandled = false;
 	int touchStartX = 0;
@@ -323,12 +321,39 @@ namespace {
 		}
 	};
 
-	// resolve a touch x-coordinate to the nearby left or right team
-	int teamAtTouchX(int x, int radius) {
-		if (abs(x - TEAM_LEFT_X) <= radius) return 0;
-		if (abs(x - TEAM_RIGHT_X) <= radius) return 1;
-		return -1;
-	};
+	bool canSelectReview(int team) {
+		return reviewAvailable[team] ||
+			(pendingSelection && timeoutMode == TimeoutMode::REVIEW && reviewTeam == team);
+	}
+
+	HoldTarget holdTargetAt(int x, int y) {
+		if (adjustmentOverlay != AdjustmentOverlay::NONE) return HoldTarget::NONE;
+		const bool inTimeout = state == GameState::TIMEOUT;
+		HoldTarget hit = HoldTarget::NONE;
+		// Prefer the current target within a 10 px margin at shared edges.
+		auto check = [&](HoldTarget target, int left, int top, int right, int bottom) {
+			const int margin = target == pressedTarget ? 10 : 0;
+			if (x >= left - margin && x <= right + margin &&
+					y >= top - margin && y <= bottom + margin &&
+					(hit == HoldTarget::NONE || target == pressedTarget)) hit = target;
+		};
+		if (inTimeout) {
+			check(HoldTarget::GAME_NUMBERS, 125, 30, 341, 96);
+			check(HoldTarget::PERIOD_CLOCK, 125, 97, 341, 165);
+			check(HoldTarget::RTC_TIME, 110, 394, 356, 465);
+			check(HoldTarget::LEFT_TIMEOUT, 0, 134, 116, 282);
+			check(HoldTarget::RIGHT_TIMEOUT, 350, 134, 466, 282);
+			if (canSelectReview(0)) check(HoldTarget::LEFT_REVIEW, 0, 283, 116, BRIGHTNESS_TOP - 1);
+			if (canSelectReview(1)) check(HoldTarget::RIGHT_REVIEW, 350, 283, 466, 372);
+		}
+		constexpr int r = SETTING_HALF_SIZE;
+		const int bottom = inTimeout ? 133 : TOP_BUTTON_Y + r;
+		check(HoldTarget::VOLUME, VOLUME_X - r, TOP_BUTTON_Y - r, inTimeout ? 124 : VOLUME_X + r, bottom);
+		check(HoldTarget::VIBRATION, inTimeout ? 342 : BUZZ_X - r, TOP_BUTTON_Y - r, BUZZ_X + r, bottom);
+		check(HoldTarget::BRIGHTNESS, BRIGHTNESS_X - r, inTimeout ? BRIGHTNESS_TOP : BRIGHTNESS_Y - r,
+		      BRIGHTNESS_X + r, inTimeout ? 393 : BRIGHTNESS_Y + r);
+		return hit;
+	}
 
 	// convert physical buttons and touch gestures into one frame of input
 	Input readInput() {
@@ -366,10 +391,37 @@ namespace {
 			touchStartX = touch.x;
 			touchStartY = touch.y;
 			touchStartAt = millis();
+			pressedTarget = HoldTarget::NONE;
 			overlayRepeatNextAt = 0;
 		}
+		if (touchStarted && touch.isPressed() && !touchHoldHandled) {
+			const bool swiping = state != GameState::TIMEOUT &&
+				(abs(touch.x - touchStartX) > SWIPE_MOVE_THRESHOLD || abs(touch.y - touchStartY) > SWIPE_MOVE_THRESHOLD);
+			const auto target = swiping ? HoldTarget::NONE : holdTargetAt(touch.x, touch.y);
+			if (target != pressedTarget) {
+				pressedTarget = target;
+				holdStartedAt = millis();
+			}
+			if (target != HoldTarget::NONE && millis() - holdStartedAt >= HOLD_MS) {
+				switch (target) {
+					case HoldTarget::VOLUME: input.cycleVolume = true; break;
+					case HoldTarget::VIBRATION: input.toggleBuzz = true; break;
+					case HoldTarget::BRIGHTNESS: input.cycleBrightness = true; break;
+					case HoldTarget::LEFT_TIMEOUT: input.teamTimeout = 0; break;
+					case HoldTarget::RIGHT_TIMEOUT: input.teamTimeout = 1; break;
+					case HoldTarget::LEFT_REVIEW: input.teamReview = 0; break;
+					case HoldTarget::RIGHT_REVIEW: input.teamReview = 1; break;
+					case HoldTarget::PERIOD_CLOCK: input.openOverlay = AdjustmentOverlay::PERIOD_CLOCK; break;
+					case HoldTarget::GAME_NUMBERS: input.openOverlay = AdjustmentOverlay::GAME_NUMBERS; break;
+					case HoldTarget::RTC_TIME: input.openOverlay = AdjustmentOverlay::RTC_TIME; break;
+					case HoldTarget::NONE: break;
+				}
+				touchHoldHandled = true;
+			}
+		}
 
-		if (touchStarted && adjustmentOverlay != AdjustmentOverlay::NONE && touch.isPressed() &&
+		if (touchStarted && pressedTarget == HoldTarget::NONE &&
+				adjustmentOverlay != AdjustmentOverlay::NONE && touch.isPressed() &&
 				abs(touch.x - touchStartX) < TAP_MOVE_THRESHOLD &&
 				abs(touch.y - touchStartY) < TAP_MOVE_THRESHOLD) {
 			const uint32_t heldFor = millis() - touchStartAt;
@@ -386,80 +438,10 @@ namespace {
 			}
 		}
 
-		// trigger long-hold controls while the finger remains down
-		if (touchStarted && !touchHoldHandled && touch.isPressed() &&
-				abs(touch.x - touchStartX) < 30 && abs(touch.y - touchStartY) < 30) {
-			const uint32_t heldFor = millis() - touchStartAt;
-			const int timeoutTeam = teamAtTouchX(touchStartX, TEAM_TOUCH_RADIUS);
-			const int reviewIconTeam = teamAtTouchX(touchStartX, REVIEW_TOUCH_RADIUS);
-
-			// open timeout adjustment overlays from their displayed values
-			if (adjustmentOverlay == AdjustmentOverlay::NONE &&
-					state == GameState::TIMEOUT && heldFor >= TEAM_ICON_HOLD_MS &&
-					touchStartX >= 125 && touchStartX <= 341 &&
-					touchStartY >= 78 && touchStartY <= 145) {
-				input.openOverlay = AdjustmentOverlay::PERIOD_CLOCK;
-				touchHoldHandled = true;
-			} else if (adjustmentOverlay == AdjustmentOverlay::NONE &&
-								state == GameState::TIMEOUT && heldFor >= TEAM_ICON_HOLD_MS &&
-								touchStartX >= 135 && touchStartX <= 331 &&
-								touchStartY >= 30 && touchStartY <= 76) {
-				input.openOverlay = AdjustmentOverlay::GAME_NUMBERS;
-				touchHoldHandled = true;
-			} else if (adjustmentOverlay == AdjustmentOverlay::NONE &&
-								state == GameState::TIMEOUT && heldFor >= TEAM_ICON_HOLD_MS &&
-								touchStartX >= 125 && touchStartX <= 341 &&
-								touchStartY >= 394 && touchStartY <= 458) {
-				input.openOverlay = AdjustmentOverlay::RTC_TIME;
-				touchHoldHandled = true;
-			// Reserve the area below the left review icon for brightness.
-			} else if (adjustmentOverlay == AdjustmentOverlay::NONE &&
-					heldFor >= FEEDBACK_HOLD_MS &&
-					abs(touchStartX - BRIGHTNESS_X) <= 40 &&
-					touchStartY >= BRIGHTNESS_TOP && touchStartY < 394) {
-				input.cycleBrightness = true;
-				touchHoldHandled = true;
-			// toggle sound and vibration from their status icons
-			} else if (adjustmentOverlay == AdjustmentOverlay::NONE &&
-								heldFor >= FEEDBACK_HOLD_MS &&
-					touchStartX >= (TONE_TOUCH_X-20) &&
-					touchStartX < (TONE_TOUCH_X+20) + FEEDBACK_TOUCH_SIZE &&
-					touchStartY >= (TONE_TOUCH_Y-20) &&
-					touchStartY < (TONE_TOUCH_Y+20) + FEEDBACK_TOUCH_SIZE) {
-				input.cycleVolume = true;
-				touchHoldHandled = true;
-			} else if (adjustmentOverlay == AdjustmentOverlay::NONE &&
-								heldFor >= FEEDBACK_HOLD_MS &&
-								touchStartX >= (BUZZ_TOUCH_X-20) &&
-								touchStartX < (BUZZ_TOUCH_X+20) + FEEDBACK_TOUCH_SIZE &&
-								touchStartY >= (BUZZ_TOUCH_Y-20) &&
-								touchStartY < (BUZZ_TOUCH_Y+20) + FEEDBACK_TOUCH_SIZE) {
-				input.toggleBuzz = true;
-				touchHoldHandled = true;
-			// select the team timeout or review icon being held
-			} else if (adjustmentOverlay == AdjustmentOverlay::NONE &&
-								state == GameState::TIMEOUT &&
-								heldFor >= TEAM_ICON_HOLD_MS && timeoutTeam >= 0 &&
-								touchStartY >= TIMEOUT_TOUCH_TOP &&
-								touchStartY <= TIMEOUT_TOUCH_BOTTOM) {
-				input.teamTimeout = timeoutTeam;
-				touchHoldHandled = true;
-			} else if (adjustmentOverlay == AdjustmentOverlay::NONE &&
-								state == GameState::TIMEOUT &&
-								heldFor >= TEAM_ICON_HOLD_MS && reviewIconTeam >= 0 &&
-								(reviewAvailable[reviewIconTeam] ||
-									(pendingSelection && timeoutMode == TimeoutMode::REVIEW &&
-									reviewTeam == reviewIconTeam)) &&
-								touchStartY >= REVIEW_TOUCH_TOP &&
-								touchStartY <= REVIEW_TOUCH_BOTTOM) {
-				input.teamReview = reviewIconTeam;
-				touchHoldHandled = true;
-			}
-		}
-
 		// interpret taps and swipes by distance when the touch is released
 		if (touchStarted && touch.wasReleased()) {
 			touchStarted = false;
+			pressedTarget = HoldTarget::NONE;
 			const int dx = touch.x - touchStartX;
 			const int dy = touch.y - touchStartY;
 			const bool isTap = abs(dx) < TAP_MOVE_THRESHOLD && abs(dy) < TAP_MOVE_THRESHOLD;
@@ -973,7 +955,38 @@ namespace {
 		}
 	};
 
-	// brigtness icon
+	void drawSettingButton(HoldTarget button, int x, int y) {
+		const bool pressed = pressedTarget == button;
+		canvas.fillCircle(x, y, 25, pressed ? COLOR_MINT : COLOR_DARK);
+		canvas.fillCircle(x, y, pressed ? 21 : 23, pressed ? 0x01E5 : 0x1082);
+	}
+
+	// Keep the hold feedback visible even when a finger covers the button.
+	void drawHoldProgress() {
+		const char* label = "";
+		switch (pressedTarget) {
+			case HoldTarget::VOLUME: label = "VOLUME"; break;
+			case HoldTarget::VIBRATION: label = "VIBRATION"; break;
+			case HoldTarget::BRIGHTNESS: label = "BRIGHTNESS"; break;
+			case HoldTarget::LEFT_TIMEOUT: label = "LEFT TIMEOUT"; break;
+			case HoldTarget::RIGHT_TIMEOUT: label = "RIGHT TIMEOUT"; break;
+			case HoldTarget::LEFT_REVIEW: label = "LEFT REVIEW"; break;
+			case HoldTarget::RIGHT_REVIEW: label = "RIGHT REVIEW"; break;
+			case HoldTarget::PERIOD_CLOCK: label = "PERIOD CLOCK"; break;
+			case HoldTarget::GAME_NUMBERS: label = "PERIOD / JAM"; break;
+			case HoldTarget::RTC_TIME: label = "REAL TIME"; break;
+			case HoldTarget::NONE: return;
+		}
+		drawStatusText(label, 35, COLOR_MINT, 1);
+		constexpr int width = 100;
+		const int x = (canvas.width() - width) / 2;
+		const uint32_t elapsed = millis() - holdStartedAt;
+		const int progress = elapsed >= HOLD_MS ? width : width * elapsed / HOLD_MS;
+		canvas.fillRect(x, 46, width, 4, COLOR_DARK);
+		if (progress) canvas.fillRect(x, 46, progress, 4, COLOR_MINT);
+	}
+
+	// brightness icon
 	void drawBrightnessIcon() {
 		constexpr int x = BRIGHTNESS_X;
 		constexpr int y = BRIGHTNESS_Y;
@@ -1002,13 +1015,17 @@ namespace {
 		constexpr int iconHeight = 16;
 		const auto* toneIcon = volume == Volume::MUTED ? tone_off :
 		                       volume == Volume::NORMAL ? tone_normal : tone_on;
-		const uint16_t toneColor = volume == Volume::MUTED ? COLOR_DARK : COLOR_MINT;
-		const uint16_t buzzColor = buzzEnabled ? COLOR_MINT : COLOR_DARK;
+		const uint16_t toneColor = volume == Volume::MUTED ? COLOR_GRAY : COLOR_MINT;
+		const uint16_t buzzColor = buzzEnabled ? COLOR_MINT : COLOR_GRAY;
 
-		drawBitmap(TONE_TOUCH_X + 12, TONE_TOUCH_Y + 14, toneIcon, toneWidth, iconHeight, iconScale, toneColor);
-		drawBitmap(BUZZ_TOUCH_X + 13, BUZZ_TOUCH_Y + 14, buzz_on, buzzWidth, iconHeight, iconScale, buzzColor);
+		drawSettingButton(HoldTarget::VOLUME, VOLUME_X, TOP_BUTTON_Y);
+		drawSettingButton(HoldTarget::VIBRATION, BUZZ_X, TOP_BUTTON_Y);
+		drawSettingButton(HoldTarget::BRIGHTNESS, BRIGHTNESS_X, BRIGHTNESS_Y);
+		drawBrightnessIcon();
+		drawBitmap(VOLUME_X - toneWidth, TOP_BUTTON_Y - iconHeight, toneIcon, toneWidth, iconHeight, iconScale, toneColor);
+		drawBitmap(BUZZ_X - buzzWidth, TOP_BUTTON_Y - iconHeight, buzz_on, buzzWidth, iconHeight, iconScale, buzzColor);
 		if (!buzzEnabled) {
-			drawBitmap(BUZZ_TOUCH_X + 13, BUZZ_TOUCH_Y + 29, buzz_off, buzzWidth, 1, iconScale, COLOR_PINK);
+			drawBitmap(BUZZ_X - buzzWidth, TOP_BUTTON_Y - 1, buzz_off, buzzWidth, 1, iconScale, COLOR_PINK);
 		}
 	}
 
@@ -1022,21 +1039,23 @@ namespace {
 		constexpr int iconScale = 3;
 		constexpr int iconSize = 9 * iconScale;
 		const int iconX = x - iconSize / 2;
+		const bool holdingTimeout = pressedTarget == (team == 0 ? HoldTarget::LEFT_TIMEOUT : HoldTarget::RIGHT_TIMEOUT);
+		const bool holdingReview = pressedTarget == (team == 0 ? HoldTarget::LEFT_REVIEW : HoldTarget::RIGHT_REVIEW);
 
 		// draw all available timeouts, blinking the pending one
 		for (int i = 0; i < teamTimeouts[team]; ++i) {
 			// the lowest visible timeout is the one currently being consumed
 			const bool blinkThisTimeout = teamTimeoutSelected && i == teamTimeouts[team] - 1;
-			if (!blinkThisTimeout || blinkOn) {
-				drawBitmap(iconX, 150 + i * 48, timeout, 9, 9, iconScale, COLOR_DARK);
+			if (holdingTimeout || !blinkThisTimeout || blinkOn) {
+				drawBitmap(iconX, 150 + i * 48, timeout, 9, 9, iconScale, holdingTimeout ? COLOR_MINT : COLOR_DARK);
 			}
 		}
 
 		// draw an available or pending review with its current outcome
-		if ((reviewAvailable[team] || reviewSelected) && (!reviewSelected || blinkOn)) {
+		if (canSelectReview(team) && (holdingReview || !reviewSelected || blinkOn)) {
 			const bool retainedState = reviewSelected ? pendingReviewRetained : reviewRetained[team];
 			const uint16_t reviewColor = reviewSelected ? (retainedState ? COLOR_MINT : COLOR_ORANGE) : COLOR_DARK;
-			drawBitmap(iconX, 294, retainedState ? retained : review, 9, 9, iconScale, reviewColor);
+			drawBitmap(iconX, 294, retainedState ? retained : review, 9, 9, iconScale, holdingReview ? COLOR_MINT : reviewColor);
 		}
 
 		/* FIXME: home / guest? team names from crg?
@@ -1068,7 +1087,7 @@ namespace {
 		// hh:mm
 		canvas.setFont(&CounterClockFont);
 		canvas.setTextSize(5);
-		canvas.setTextColor(COLOR_GRAY);
+		canvas.setTextColor(pressedTarget == HoldTarget::RTC_TIME ? COLOR_MINT : COLOR_GRAY);
 		canvas.setTextDatum(middle_left);
 		canvas.drawString(timeText, iconX + 18, y+2);
 	};
@@ -1251,7 +1270,7 @@ namespace {
 	void drawScreen() {
 
 		// throttle drawing
-		if (millis() - lastDrawAt < 80) return;
+		if (pressedTarget == HoldTarget::NONE && millis() - lastDrawAt < 80) return;
 		lastDrawAt = millis();
 
 		// replace the regular ui with feedback flash
@@ -1271,10 +1290,10 @@ namespace {
 		// draw the period and jam number
 		char top[20];
 		snprintf(top, sizeof(top), "P%d  JAM %02d", period, jam);
-		drawCounterClockText(top, 72, COLOR_GRAY, 5);
+		drawCounterClockText(top, 72, pressedTarget == HoldTarget::GAME_NUMBERS ? COLOR_MINT : COLOR_GRAY, 5);
 
 		// draw the period clock
-		drawClock(periodClock.remainingMs(), 128, COLOR_GRAY, 8);
+		drawClock(periodClock.remainingMs(), 128, pressedTarget == HoldTarget::PERIOD_CLOCK ? COLOR_MINT : COLOR_GRAY, 8);
 
 		// select the main clock for the active phase
 		uint32_t mainTime = 0;
@@ -1297,12 +1316,11 @@ namespace {
 		drawTeamIndicators(TEAM_LEFT_X, -1, 0);
 		drawTeamIndicators(TEAM_RIGHT_X, 1, 1);
 
-		// battery icon
-		drawBatteryIcon();
+		if (pressedTarget == HoldTarget::NONE) drawBatteryIcon();
+		else drawHoldProgress();
 
 		// feedback toggle icons
 		drawFeedbackIcons();
-		drawBrightnessIcon();
 
 		// realtime clock (this is buggy between restarts, investigate)
 		drawRtcTime();
