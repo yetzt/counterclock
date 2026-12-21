@@ -48,7 +48,7 @@ Holding the left button for 3 seconds will turn the device to sleep. This will r
 	* Holding the `T` icons will switch the mode to Team Timeout and mark a timeout for the corresponding team
 	* Holding the `O` icon will switch the mode Official Review and mark the Review for the corresponding team. Holding the icon again will mark the Review as retained.
 	* Holding the Period Clock time will open an interface to adjust it
-	* Holding the Perdiod and Jam number will open an interface to adjust them
+	* Holding the Period and Jam numbers will open an interface to adjust them
 	* Holding the Real Time clock will open an interface to change it
 * Hold the speaker icon to cycle through normal (one wave), loud (two waves), and mute (crossed-out speaker). The stopwatch starts at normal volume.
 * Hold the vibration icon to toggle vibration independently.
