@@ -52,6 +52,7 @@ Holding the left button for 3 seconds will turn the device to sleep. This will r
 	* Holding the Real Time clock will open an interface to change it
 * Hold the speaker icon to cycle through normal (one wave), loud (two waves), and mute (crossed-out speaker). The stopwatch starts at normal volume.
 * Hold the vibration icon to toggle vibration independently.
+* Hold the brightness icin (bottom-left) for half a second to cycle through dim, medium, and full brightness. The stopwatch starts at full brightness.
 
 ### Automatic Actions
 

@@ -43,6 +43,9 @@ namespace {
 	constexpr int FEEDBACK_TOUCH_SIZE = 100;
 	constexpr int TONE_TOUCH_X = 64;
 	constexpr int TONE_TOUCH_Y = 76;
+	constexpr int BRIGHTNESS_X = TONE_TOUCH_X + 30;
+	constexpr int BRIGHTNESS_Y = 362;
+	constexpr int BRIGHTNESS_TOP = 334;
 	constexpr int BUZZ_TOUCH_X = 342;
 	constexpr int BUZZ_TOUCH_Y = 76;
 	constexpr uint32_t FEEDBACK_HOLD_MS = 500;
@@ -114,6 +117,7 @@ namespace {
 		bool swipeUp = false;
 		bool swipeDown = false;
 		bool cycleVolume = false;
+		bool cycleBrightness = false;
 		bool toggleBuzz = false;
 		int teamTimeout = -1;
 		int teamReview = -1;
@@ -157,6 +161,8 @@ namespace {
 
 	enum class Volume : uint8_t { MUTED = 0, NORMAL = 127, LOUD = 250 };
 	Volume volume = Volume::NORMAL;
+	enum class Brightness : uint8_t { DIM = 64, MEDIUM = 127, FULL = 255 };
+	Brightness brightness = Brightness::FULL;
 	bool buzzEnabled = true;
 
 	// active and queued feedback patterns plus screen-flash state
@@ -406,6 +412,13 @@ namespace {
 								touchStartY >= 394 && touchStartY <= 458) {
 				input.openOverlay = AdjustmentOverlay::RTC_TIME;
 				touchHoldHandled = true;
+			// Reserve the area below the left review icon for brightness.
+			} else if (adjustmentOverlay == AdjustmentOverlay::NONE &&
+					heldFor >= FEEDBACK_HOLD_MS &&
+					abs(touchStartX - BRIGHTNESS_X) <= 40 &&
+					touchStartY >= BRIGHTNESS_TOP && touchStartY < 394) {
+				input.cycleBrightness = true;
+				touchHoldHandled = true;
 			// toggle sound and vibration from their status icons
 			} else if (adjustmentOverlay == AdjustmentOverlay::NONE &&
 								heldFor >= FEEDBACK_HOLD_MS &&
@@ -495,6 +508,14 @@ namespace {
 	// apply tone and vibration toggles, with feedback flash
 	void updateFeedbackSettings(const Input& input) {
 		if (adjustmentOverlay != AdjustmentOverlay::NONE) return;
+		if (input.cycleBrightness) {
+			switch (brightness) {
+				case Brightness::FULL:   brightness = Brightness::DIM; break;
+				case Brightness::DIM:    brightness = Brightness::MEDIUM; break;
+				case Brightness::MEDIUM: brightness = Brightness::FULL; break;
+			}
+			M5.Display.setBrightness(static_cast<uint8_t>(brightness));
+		}
 		if (input.cycleVolume) {
 			switch (volume) {
 				case Volume::MUTED:  volume = Volume::NORMAL; break;
@@ -952,6 +973,27 @@ namespace {
 		}
 	};
 
+	// brigtness icon
+	void drawBrightnessIcon() {
+		constexpr int x = BRIGHTNESS_X;
+		constexpr int y = BRIGHTNESS_Y;
+		for (int sign : {-1, 1}) {
+			canvas.fillRect(x - 1, y + sign * 13 - 2, 3, 5, COLOR_MINT);
+			canvas.fillRect(x + sign * 13 - 2, y - 1, 5, 3, COLOR_MINT);
+			for (int i = 8; i <= 10; ++i) {
+				canvas.fillRect(x + i - 1, y + sign * i - 1, 3, 3, COLOR_MINT);
+				canvas.fillRect(x - i - 1, y + sign * i - 1, 3, 3, COLOR_MINT);
+			}
+		}
+		canvas.fillCircle(x, y, 8, COLOR_MINT);
+		if (brightness != Brightness::FULL) {
+			canvas.fillCircle(x, y, 6, BLACK);
+			if (brightness == Brightness::MEDIUM) {
+				canvas.fillArc(x, y, 6, 0, 90, 270, COLOR_MINT);
+			}
+		}
+	}
+
 	// draw the current tone and vibration toggle states
 	void drawFeedbackIcons() {
 		constexpr int iconScale = 2;
@@ -1260,6 +1302,7 @@ namespace {
 
 		// feedback toggle icons
 		drawFeedbackIcons();
+		drawBrightnessIcon();
 
 		// realtime clock (this is buggy between restarts, investigate)
 		drawRtcTime();
@@ -1312,7 +1355,7 @@ void setup() {
 	M5.begin(config);
 
 	// set initial brightness, delay to avoid power stress
-	M5.Display.setBrightness(255);
+	M5.Display.setBrightness(static_cast<uint8_t>(brightness));
 	delay(100);
 
 	// Initialize M5PM1
