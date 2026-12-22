@@ -892,7 +892,7 @@ namespace {
 
 	// draw a centered status label using the readable system pixel font
 	void drawStatusText(const char* text, int y, uint16_t color, int size = 2) {
-		canvas.setFont(&fonts::AsciiFont8x16);
+		canvas.setFont(&fonts::Font8x8C64);
 		canvas.setTextSize(size);
 		canvas.setTextColor(color);
 		canvas.setTextDatum(middle_center);
@@ -1059,7 +1059,7 @@ namespace {
 		}
 
 		/* FIXME: home / guest? team names from crg?
-		canvas.setFont(&fonts::AsciiFont8x16);
+		canvas.setFont(&fonts::Font8x8C64);
 		canvas.setTextSize(1);
 		canvas.setTextColor(COLOR_DARK);
 		canvas.setTextDatum(middle_center);
@@ -1092,20 +1092,20 @@ namespace {
 		canvas.drawString(timeText, iconX + 18, y+2);
 	};
 
-	// draw value adjustment ui with + and -
-	// FIXME: keep cycling while touched
+	// All adjustment and navigation icons are seven pixels wide.
+	void drawControlIcon(int x, int y, const unsigned char* icon, int height, int scale, uint16_t color) {
+		drawBitmap(x - 7 * scale / 2, y - height * scale / 2, icon, 7, height, scale, color);
+	}
+
 	void drawOverlayValue(const char* label, const char* value, int x) {
-		canvas.setFont(&fonts::AsciiFont8x16);
+		canvas.setFont(&fonts::Font8x8C64);
 		canvas.setTextSize(1);
 		canvas.setTextColor(COLOR_GRAY);
 		canvas.setTextDatum(middle_center);
 		canvas.drawString(label, x, 120);
 
 		canvas.fillRoundRect(x - 68, 140, 136, 72, 18, COLOR_MINT);
-		canvas.setFont(&fonts::AsciiFont24x48);
-		canvas.setTextSize(2);
-		canvas.setTextColor(BLACK);
-		canvas.drawString("+", x, 176);
+		drawControlIcon(x, 176, plus_icon, 7, 6, BLACK);
 
 		canvas.setFont(&CounterClockFont);
 		canvas.setTextSize(10);
@@ -1113,10 +1113,7 @@ namespace {
 		canvas.drawString(value, x, 248);
 
 		canvas.fillRoundRect(x - 68, 282, 136, 72, 18, COLOR_PURPLE);
-		canvas.setFont(&fonts::AsciiFont24x48);
-		canvas.setTextSize(2);
-		canvas.setTextColor(WHITE);
-		canvas.drawString("-", x, 318);
+		drawControlIcon(x, 318, minus_icon, 7, 6, WHITE);
 	};
 
 	// draw the overlay for changing the period clock, rtc clock, period and jam number
@@ -1169,7 +1166,7 @@ namespace {
 		drawOverlayValue(rightLabel, rightValue, 321);
 
 		// buttons
-		canvas.setFont(&fonts::AsciiFont8x16);
+		canvas.setFont(&fonts::Font8x8C64);
 		canvas.setTextSize(1);
 		canvas.setTextColor(WHITE);
 		canvas.setTextDatum(middle_center);
@@ -1224,7 +1221,7 @@ namespace {
 		if (state != GameState::END || adjustmentOverlay != AdjustmentOverlay::NONE) return;
 
 		canvas.fillRoundRect(OVERTIME_JAM_BUTTON_X, OVERTIME_JAM_BUTTON_Y, OVERTIME_JAM_BUTTON_WIDTH, OVERTIME_JAM_BUTTON_HEIGHT, 16, COLOR_PURPLE);
-		canvas.setFont(&fonts::AsciiFont8x16);
+		canvas.setFont(&fonts::Font8x8C64);
 		canvas.setTextSize(1);
 		canvas.setTextColor(WHITE);
 		canvas.setTextDatum(middle_center);
