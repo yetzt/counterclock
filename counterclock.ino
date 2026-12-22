@@ -277,6 +277,45 @@ namespace {
 	// display refresh throttle
 	uint32_t lastDrawAt = 0;
 
+	// Poll the status indicators independently of the display frame rate.
+	constexpr uint32_t STATUS_INTERVAL_MS = 1000;
+	constexpr uint32_t BATTERY_INTERVAL_MS = 15000;
+	int batteryLevel = 0;
+	bool charging = false;
+	char rtcText[8] = "--:--";
+	bool refreshStatus = true;
+
+	void updateDisplayStatus() {
+		if (settingsOpen || adjustmentOverlay != AdjustmentOverlay::NONE) return;
+		static uint32_t lastStatusAt = 0;
+		static uint32_t lastBatteryAt = 0;
+		static bool batteryValid = false;
+		const uint32_t now = millis();
+		if (!refreshStatus && now - lastStatusAt < STATUS_INTERVAL_MS) return;
+		refreshStatus = false;
+		lastStatusAt = now;
+
+		charging = M5.Power.isCharging() == m5::Power_Class::is_charging;
+		if (!batteryValid || now - lastBatteryAt >= BATTERY_INTERVAL_MS) {
+			const int level = M5.Power.getBatteryLevel();
+			// Keep the last reading on I2C failure and retry on the next poll.
+			if (level >= 0) {
+				batteryLevel = min(level, 100);
+				lastBatteryAt = now;
+				batteryValid = true;
+			}
+		}
+
+		if (M5.Rtc.isEnabled()) {
+			const auto time = M5.Rtc.getTime();
+			if (time.hours >= 0 && time.minutes >= 0) {
+				snprintf(rtcText, sizeof(rtcText), "%02d:%02d", time.hours, time.minutes);
+				return;
+			}
+		}
+		strcpy(rtcText, "--:--");
+	}
+
 	// return the status label for the active state and timeout type
 	const char* statusLabel() {
 		switch (state) {
@@ -763,10 +802,11 @@ namespace {
 		}
 	};
 
-	// write the set tim to rtc clock
+	// refresh the displayed time immediately after saving
 	void commitRtcTime() {
 		if (M5.Rtc.isEnabled()) {
 			M5.Rtc.setTime({static_cast<int8_t>(stagedRtcHour), static_cast<int8_t>(stagedRtcMinute), 0});
+			refreshStatus = true;
 		}
 	};
 
@@ -1174,8 +1214,6 @@ namespace {
 
 	// draw battery icon
 	void drawBatteryIcon() {
-		const int batteryLevel = constrain(M5.Power.getBatteryLevel(), 0, 100);
-		const bool charging = M5.Power.isCharging() == m5::Power_Class::is_charging;
 		constexpr int width = 34;
 		constexpr int height = 16;
 		constexpr int boltWidth = 12;
@@ -1351,14 +1389,6 @@ namespace {
 
 	// draw the hardware rtc time and a small clock symbol
 	void drawRtcTime() {
-		char timeText[8] = "--:--";
-		if (M5.Rtc.isEnabled()) {
-			const auto time = M5.Rtc.getTime();
-			if (time.hours >= 0 && time.minutes >= 0) {
-				snprintf(timeText, sizeof(timeText), "%02d:%02d", time.hours, time.minutes);
-			}
-		}
-
 		// clock icon
 		constexpr int iconX = 180;
 		constexpr int y = 420;
@@ -1371,7 +1401,7 @@ namespace {
 		canvas.setTextSize(5);
 		canvas.setTextColor(pressedTarget == HoldTarget::RTC_TIME ? COLOR_MINT : COLOR_GRAY);
 		canvas.setTextDatum(middle_left);
-		canvas.drawString(timeText, iconX + 18, y+2);
+		canvas.drawString(rtcText, iconX + 18, y+2);
 	};
 
 	// All adjustment and navigation icons are seven pixels wide.
@@ -1650,7 +1680,7 @@ namespace {
 		// feedback toggle icons
 		drawFeedbackIcons();
 
-		// realtime clock (this is buggy between restarts, investigate)
+		// realtime clock
 		drawRtcTime();
 
 		// 5s (when clock halted) and otj button (end of game)
@@ -1722,6 +1752,7 @@ void setup() {
 
 	showSplashScreen();
 	resetGame();
+	updateDisplayStatus();
 	drawScreen();
 }
 
@@ -1768,6 +1799,7 @@ void loop() {
 	updateFeedback();
 
 	// update screen
+	updateDisplayStatus();
 	drawScreen();
 
 	delay(50); // ~20 tics per second
