@@ -1483,7 +1483,7 @@ namespace {
 			now - leftButtonStartAt >= SLEEP_HOLD_PROMPT_MS;
 	}
 
-	// -1 hides the prompt, 0 requests sleep, positive values count down to reset.
+	// -1 hides the prompt, 0 requests sleep, positive values count down to reset
 	int buttonHoldPrompt(uint32_t now) {
 		if (resetHold != ResetHold::COUNTING) return sleepHoldPromptVisible(now) ? 0 : -1;
 		const uint32_t elapsed = now - resetStartedAt;
@@ -1553,39 +1553,39 @@ namespace {
 		canvas.drawString("JAM", OVERTIME_JAM_BUTTON_X + OVERTIME_JAM_BUTTON_WIDTH / 2, OVERTIME_JAM_BUTTON_Y + 40);
 	};
 
-	// draw a clockwise ring proportional to a clocks remaining time
-	void drawRing(int innerRadius, int outerRadius, uint32_t remainingMs, uint32_t durationMs, uint16_t color) {
-		if (durationMs == 0 || remainingMs == 0) return;
-		const float fraction = min(remainingMs, durationMs) / static_cast<float>(durationMs);
-		const float endAngle = 359.5f * fraction;
-		canvas.fillArc(canvas.width() / 2, canvas.height() / 2, innerRadius, outerRadius, 270, 270+endAngle, color);
-	};
+	// one step per pixel along the middle of each ring
+	// round up so the last segment stays visible until the clock expires
+	// long periods need 64 bits
+	constexpr int PERIOD_RADIUS = 230;
+	constexpr int PHASE_RADIUS = 220;
+	constexpr int ringPixels(int radius) {
+		return static_cast<int>(2 * PI * radius + 0.5);
+	}
 
-	// draw the period ring and the current state inner ring
-	void drawRings() {
-		drawRing(226, 234, periodClock.remainingMs(), periodClock.durationMs(), COLOR_PINK);
+	int ringPosition(int radius, uint32_t remainingMs, uint32_t durationMs) {
+		if (!durationMs || !remainingMs) return 0;
+		const uint64_t scaled = uint64_t(min(remainingMs, durationMs)) * ringPixels(radius);
+		return (scaled + durationMs - 1) / durationMs;
+	}
 
+	int phaseRingPosition(uint32_t mainTime) {
 		switch (state) {
 			case GameState::LINEUP:
-				drawRing(216, 224, lineupClock.remainingMs(), overtime ? OVERTIME_LINEUP_MS : LINEUP_MS, COLOR_ORANGE);
-			break;
+				return ringPosition(PHASE_RADIUS, mainTime, lineupClock.durationMs());
 			case GameState::JAM:
-				drawRing(216, 224, jamClock.remainingMs(), jamClock.durationMs(), COLOR_MINT);
-			break;
+				return ringPosition(PHASE_RADIUS, mainTime, jamClock.durationMs());
 			case GameState::TIMEOUT:
-				if (timeoutMode == TimeoutMode::TEAM) {
-					const uint32_t elapsed = timeoutClock.elapsedMs();
-					const uint32_t remaining = elapsed < activeTimeoutMs ? activeTimeoutMs - elapsed : 0;
-					drawRing(216, 224, remaining, activeTimeoutMs, COLOR_PURPLE);
-				}
-			break;
-			case GameState::WAIT:
-			case GameState::HALFTIME:
-			case GameState::END:
-				// these don't have rings
-			break;
+				if (timeoutMode != TimeoutMode::TEAM || mainTime >= activeTimeoutMs) return 0;
+				return ringPosition(PHASE_RADIUS, activeTimeoutMs - mainTime, activeTimeoutMs);
+			default: return 0;
 		}
-	};
+	}
+
+	void drawRing(int radius, int position, uint16_t color) {
+		if (!position) return;
+		const float endAngle = 359.5f * position / ringPixels(radius);
+		canvas.fillArc(canvas.width() / 2, canvas.height() / 2, radius - 4, radius + 4, 270, 270 + endAngle, color);
+	}
 
 	void drawSettings() {
 		drawMenuHeader("SETTINGS", rulesPage ? "RULES" : "CLOCKS");
@@ -1619,16 +1619,16 @@ namespace {
 		}
 	}
 
-	// Compare against the last frame actually sent, including changes during throttling.
+	// compare against the last frame actually sent, including changes during throttling
 	struct DisplayFrame {
 		GameState phase = state;
 		TimeoutMode mode = timeoutMode;
 		AdjustmentOverlay editor = adjustmentOverlay;
 		bool menu = settingsOpen;
 		int prompt = -1;
-		uint32_t periodMs = periodClock.remainingMs();
-		uint32_t periodDuration = periodClock.durationMs();
-		uint32_t ringMs = 0;
+		uint32_t periodSeconds = 0;
+		int periodRing = ringPosition(PERIOD_RADIUS, periodClock.remainingMs(), periodClock.durationMs());
+		int phaseRing = 0;
 		int periodNumber = period, jamNumber = jam;
 		bool rules = false, defaults = false;
 		GameSettings values;
@@ -1652,10 +1652,11 @@ namespace {
 	DisplayFrame displayFrame(uint32_t now, uint32_t mainTime) {
 		DisplayFrame frame;
 		frame.prompt = buttonHoldPrompt(now);
-		// Moving rings retain their existing cadence, even behind an editor.
-		if (state == GameState::JAM || state == GameState::LINEUP ||
-				(state == GameState::TIMEOUT && timeoutMode == TimeoutMode::TEAM)) {
-			frame.ringMs = mainTime;
+		// rings remain visible behind both menus; hidden digits need no refresh
+		frame.phaseRing = phaseRingPosition(mainTime);
+		if (!settingsOpen && (adjustmentOverlay == AdjustmentOverlay::NONE ||
+				adjustmentOverlay == AdjustmentOverlay::PERIOD_CLOCK)) {
+			frame.periodSeconds = periodClock.remainingSecondsCeil();
 		}
 		if (settingsOpen) {
 			frame.rules = rulesPage;
@@ -1698,6 +1699,11 @@ namespace {
 		return frame;
 	}
 
+	void drawRings(const DisplayFrame& frame) {
+		drawRing(PERIOD_RADIUS, frame.periodRing, COLOR_PINK);
+		drawRing(PHASE_RADIUS, frame.phaseRing, statusColor());
+	}
+
 	// draw current screen frame
 	void drawScreen() {
 		static DisplayFrame previous;
@@ -1727,7 +1733,7 @@ namespace {
 			canvas.fillScreen(BLACK);
 			if (settingsOpen) drawSettings();
 			else drawAdjustmentOverlay();
-			drawRings();
+			drawRings(frame);
 			drawButtonHoldOverlay(frame.prompt);
 			canvas.pushSprite(0, 0);
 			return;
@@ -1735,7 +1741,7 @@ namespace {
 
 		// background and rings
 		canvas.fillScreen(BLACK);
-		drawRings();
+		drawRings(frame);
 
 		// text anchor is middle (v) and center (h)
 		canvas.setTextDatum(middle_center);
