@@ -33,6 +33,7 @@ namespace {
 		int timeoutSeconds = 60;
 		int timeoutCount = 3;
 		bool jrda = false;
+		bool operator==(const GameSettings&) const = default;
 	};
 	GameSettings settings, draft;
 	bool settingsOpen = false;
@@ -1211,8 +1212,18 @@ namespace {
 	};
 
 	// draw battery icon
-	void drawBatteryIcon() {
-		constexpr int width = 34;
+	constexpr int BATTERY_WIDTH = 34;
+	int batteryFillWidth() {
+		return map(batteryLevel, 0, 100, 0, BATTERY_WIDTH - 10);
+	}
+
+	uint16_t batteryColor() {
+		if (charging) return COLOR_MINT;
+		return batteryLevel < 15 ? RED : (batteryLevel < 50 ? COLOR_ORANGE : COLOR_MINT);
+	}
+
+	void drawBatteryIcon(bool blinkOn) {
+		constexpr int width = BATTERY_WIDTH;
 		constexpr int height = 16;
 		constexpr int boltWidth = 12;
 		constexpr int boltHeight = 20;
@@ -1221,18 +1232,14 @@ namespace {
 		const int x = (canvas.width() - totalWidth) / 2;
 		constexpr int y = 30;
 
-		// hide every other frame when the battery is critically low
-		if (!charging && batteryLevel < 15 && (millis() % 1000) >= 500) return;
-
-		// choose the battery color from its current charge level
-		uint16_t color = batteryLevel < 15 ? RED : (batteryLevel < 50 ? COLOR_ORANGE : COLOR_MINT);
-		if (charging) color = COLOR_MINT;
+		const uint16_t color = batteryColor();
+		if (color == RED && blinkOn) return;
 
 		canvas.drawRoundRect(x, y, width - 4, height, 3, color);
 		canvas.fillRoundRect(x + width - 4, y + 4, 4, height - 8, 1, color);
 
 		// fill the icon proportionally to the reported charge
-		const int fillWidth = map(batteryLevel, 0, 100, 0, width - 10);
+		const int fillWidth = batteryFillWidth();
 		if (fillWidth > 0) {
 			canvas.fillRect(x + 3, y + 3, fillWidth, height - 6, color);
 		}
@@ -1263,7 +1270,7 @@ namespace {
 	}
 
 	// keep the hold feedback visible even when a finger covers the button
-	void drawHoldProgress() {
+	void drawHoldProgress(int progress) {
 		const char* label = "";
 		switch (pressedTarget) {
 			case HoldTarget::VOLUME: label = "VOLUME"; break;
@@ -1286,9 +1293,6 @@ namespace {
 		drawStatusText(label, 35, COLOR_MINT, 1);
 		constexpr int width = 100;
 		const int x = (canvas.width() - width) / 2;
-		const uint32_t elapsed = millis() - holdStartedAt;
-		const uint32_t duration = holdDurationMs();
-		const int progress = elapsed >= duration ? width : width * elapsed / duration;
 		canvas.fillRect(x, 46, width, 4, COLOR_DARK);
 		if (progress) canvas.fillRect(x, 46, progress, 4, COLOR_MINT);
 	}
@@ -1344,10 +1348,9 @@ namespace {
 	}
 
 	// draw remaining timeouts and review
-	void drawTeamIndicators(int x, int direction, int team) {
+	void drawTeamIndicators(int x, int direction, int team, bool blinkOn) {
 
 		// determine if pending timeout or review (should blink)
-		const bool blinkOn = (millis() % 1000) >= 500;
 		const bool teamTimeoutSelected = state == GameState::TIMEOUT && pendingSelection && timeoutMode == TimeoutMode::TEAM && reviewTeam == team;
 		const bool reviewSelected = state == GameState::TIMEOUT && pendingSelection && timeoutMode == TimeoutMode::REVIEW && reviewTeam == team;
 		constexpr int iconScale = 3;
@@ -1475,22 +1478,26 @@ namespace {
 		drawMenuActions(adjustmentOverlay == AdjustmentOverlay::RTC_TIME);
 	};
 
-	bool sleepHoldPromptVisible() {
+	bool sleepHoldPromptVisible(uint32_t now) {
 		return leftButtonStarted && !leftButtonSleepHandled && M5.BtnA.isPressed() &&
-			millis() - leftButtonStartAt >= SLEEP_HOLD_PROMPT_MS;
+			now - leftButtonStartAt >= SLEEP_HOLD_PROMPT_MS;
 	}
 
-	void drawButtonHoldOverlay() {
-		const bool resetting = resetHold == ResetHold::COUNTING;
-		if (!resetting && !sleepHoldPromptVisible()) return;
+	// -1 hides the prompt, 0 requests sleep, positive values count down to reset.
+	int buttonHoldPrompt(uint32_t now) {
+		if (resetHold != ResetHold::COUNTING) return sleepHoldPromptVisible(now) ? 0 : -1;
+		const uint32_t elapsed = now - resetStartedAt;
+		return elapsed < RESET_HOLD_MS ? (RESET_HOLD_MS - elapsed + 999) / 1000 : 1;
+	}
+
+	void drawButtonHoldOverlay(int prompt) {
+		if (prompt < 0) return;
 
 		canvas.fillRoundRect(42, 186, 382, 94, 18, BLACK);
 		canvas.drawRoundRect(42, 186, 382, 94, 18, COLOR_ORANGE);
-		if (resetting) {
-			const uint32_t elapsed = millis() - resetStartedAt;
-			const unsigned seconds = elapsed < RESET_HOLD_MS ? (RESET_HOLD_MS - elapsed + 999) / 1000 : 0;
+		if (prompt > 0) {
 			char text[24];
-			snprintf(text, sizeof(text), "RESET GAME IN %u", seconds);
+			snprintf(text, sizeof(text), "RESET GAME IN %d", prompt);
 			drawStatusText(text, 216, COLOR_ORANGE, 2);
 			drawStatusText("RELEASE TO CANCEL", 250, WHITE, 2);
 		} else {
@@ -1602,25 +1609,126 @@ namespace {
 		drawMenuActions(true);
 	}
 
+	uint32_t mainClockMs() {
+		switch (state) {
+			case GameState::LINEUP: return lineupClock.remainingMs();
+			case GameState::JAM: return jamClock.remainingMs();
+			case GameState::TIMEOUT: return timeoutClock.elapsedMs();
+			case GameState::HALFTIME: return halftimeClock.elapsedMs();
+			default: return 0;
+		}
+	}
+
+	// Compare against the last frame actually sent, including changes during throttling.
+	struct DisplayFrame {
+		GameState phase = state;
+		TimeoutMode mode = timeoutMode;
+		AdjustmentOverlay editor = adjustmentOverlay;
+		bool menu = settingsOpen;
+		int prompt = -1;
+		uint32_t periodMs = periodClock.remainingMs();
+		uint32_t periodDuration = periodClock.durationMs();
+		uint32_t ringMs = 0;
+		int periodNumber = period, jamNumber = jam;
+		bool rules = false, defaults = false;
+		GameSettings values;
+		int hour = 0, minute = 0;
+		uint32_t seconds = 0, resumeMs = 0;
+		bool extra = false, scoring = false, jrda = false;
+		int timeouts[2]{}, selectedTeam = -1;
+		bool reviews[2]{}, retainedReviews[2]{}, pendingRetained = false;
+		Volume sound{};
+		Brightness light{};
+		bool vibration = false, pluggedIn = false, blink = false;
+		uint16_t batteryTint = 0;
+		int batteryFill = 0;
+		char rtc[sizeof(rtcText)]{};
+		HoldTarget target = HoldTarget::NONE;
+		int holdProgress = 0;
+		bool holdHandled = false;
+		bool operator==(const DisplayFrame&) const = default;
+	};
+
+	DisplayFrame displayFrame(uint32_t now, uint32_t mainTime) {
+		DisplayFrame frame;
+		frame.prompt = buttonHoldPrompt(now);
+		// Moving rings retain their existing cadence, even behind an editor.
+		if (state == GameState::JAM || state == GameState::LINEUP ||
+				(state == GameState::TIMEOUT && timeoutMode == TimeoutMode::TEAM)) {
+			frame.ringMs = mainTime;
+		}
+		if (settingsOpen) {
+			frame.rules = rulesPage;
+			frame.defaults = defaultsStaged;
+			frame.values = draft;
+			return frame;
+		}
+		if (adjustmentOverlay != AdjustmentOverlay::NONE) {
+			frame.hour = stagedRtcHour;
+			frame.minute = stagedRtcMinute;
+			return frame;
+		}
+		frame.seconds = (mainTime + 999) / 1000;
+		frame.extra = overtime;
+		frame.scoring = suddenScoring;
+		frame.jrda = settings.jrda;
+		if (resumeJam || timeoutMode == TimeoutMode::INJURY) frame.resumeMs = interruptedJamMs;
+		for (int team = 0; team < 2; ++team) {
+			frame.timeouts[team] = remainingTimeouts(team);
+			frame.reviews[team] = canSelectReview(team);
+			frame.retainedReviews[team] = reviewRetained[team];
+		}
+		if (pendingSelection) frame.selectedTeam = reviewTeam;
+		frame.pendingRetained = pendingReviewRetained;
+		frame.sound = volume;
+		frame.light = brightness;
+		frame.vibration = buzzEnabled;
+		frame.pluggedIn = charging;
+		if (pressedTarget == HoldTarget::NONE) {
+			frame.batteryFill = batteryFillWidth();
+			frame.batteryTint = batteryColor();
+		} else {
+			frame.target = pressedTarget;
+			frame.holdHandled = touchHoldHandled;
+			const uint32_t duration = holdDurationMs();
+			frame.holdProgress = 100 * min(now - holdStartedAt, duration) / duration;
+		}
+		frame.blink = (pendingSelection || frame.batteryTint == RED) && now % 1000 >= 500;
+		strcpy(frame.rtc, rtcText);
+		return frame;
+	}
+
 	// draw current screen frame
 	void drawScreen() {
+		static DisplayFrame previous;
+		static bool haveFrame = false;
+		static uint16_t lastFlash = 0;
+		const uint32_t now = millis();
+		if (pressedTarget == HoldTarget::NONE && now - lastDrawAt < 80) return;
 
-		// throttle drawing
-		if (pressedTarget == HoldTarget::NONE && millis() - lastDrawAt < 80) return;
-		lastDrawAt = millis();
+		if (!settingsOpen && adjustmentOverlay == AdjustmentOverlay::NONE &&
+				resetHold != ResetHold::COUNTING && now < screenFlashUntil) {
+			if (!haveFrame && lastFlash == screenFlashColor) return;
+			canvas.fillScreen(screenFlashColor);
+			canvas.pushSprite(0, 0);
+			lastDrawAt = now;
+			lastFlash = screenFlashColor;
+			haveFrame = false;
+			return;
+		}
+
+		const uint32_t mainTime = mainClockMs();
+		const DisplayFrame frame = displayFrame(now, mainTime);
+		if (haveFrame && frame == previous) return;
+		previous = frame;
+		haveFrame = true;
+		lastDrawAt = now;
 		if (settingsOpen || adjustmentOverlay != AdjustmentOverlay::NONE) {
 			canvas.fillScreen(BLACK);
 			if (settingsOpen) drawSettings();
 			else drawAdjustmentOverlay();
 			drawRings();
-			drawButtonHoldOverlay();
-			canvas.pushSprite(0, 0);
-			return;
-		}
-
-		// replace the regular ui with feedback flash
-		if (resetHold != ResetHold::COUNTING && millis() < screenFlashUntil) {
-			canvas.fillScreen(screenFlashColor);
+			drawButtonHoldOverlay(frame.prompt);
 			canvas.pushSprite(0, 0);
 			return;
 		}
@@ -1641,13 +1749,6 @@ namespace {
 
 		// draw the period clock
 		drawClock(periodClock.remainingMs(), 128, pressedTarget == HoldTarget::PERIOD_CLOCK ? COLOR_MINT : COLOR_GRAY, 8);
-
-		// select the main clock for the active phase
-		uint32_t mainTime = 0;
-		if (state == GameState::LINEUP) mainTime = lineupClock.remainingMs();
-		if (state == GameState::JAM) mainTime = jamClock.remainingMs();
-		if (state == GameState::TIMEOUT) mainTime = timeoutClock.elapsedMs();
-		if (state == GameState::HALFTIME) mainTime = halftimeClock.elapsedMs();
 
 		// draw the main clock or the ready/final label
 		if (state == GameState::WAIT || state == GameState::END) {
@@ -1670,11 +1771,11 @@ namespace {
 		}
 
 		// draw timeut / review indicators
-		drawTeamIndicators(TEAM_LEFT_X, -1, 0);
-		drawTeamIndicators(TEAM_RIGHT_X, 1, 1);
+		drawTeamIndicators(TEAM_LEFT_X, -1, 0, frame.blink);
+		drawTeamIndicators(TEAM_RIGHT_X, 1, 1, frame.blink);
 
-		if (pressedTarget == HoldTarget::NONE) drawBatteryIcon();
-		else drawHoldProgress();
+		if (pressedTarget == HoldTarget::NONE) drawBatteryIcon(frame.blink);
+		else drawHoldProgress(frame.holdProgress);
 
 		// feedback toggle icons
 		drawFeedbackIcons();
@@ -1687,7 +1788,7 @@ namespace {
 		drawOvertimeButton();
 		drawSuddenScoringButton();
 
-		drawButtonHoldOverlay();
+		drawButtonHoldOverlay(frame.prompt);
 
 		// push to canvas
 		canvas.pushSprite(0, 0);
