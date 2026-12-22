@@ -21,10 +21,8 @@ namespace {
 		pm1.setLdoEnable(true);       // L1 ON
 		pm1.ldoSetPowerHold(true);    // Hold L1 power
 		pm1.setLedEnLevel(true);      // Keep LED enabled
-		// Put the ESP32 to sleep while the M5PM1 cuts main power.
-		if (pm1.shutdown() == M5PM1_OK) {
-			esp_deep_sleep_start();
-		}
+		// put the ESP32 to sleep while the M5PM1 cuts main power
+		if (pm1.shutdown() == M5PM1_OK) esp_deep_sleep_start();
 	}
 
 	// clock durations and timeout limits
@@ -167,7 +165,7 @@ namespace {
 	int jam = 0;
 	uint32_t remainingAtJamEnd = 0;
 	bool overtime = false;
-	// Game-only JRDA state. A timeout can be reclassified until it ends.
+	// game-only JRDA state. A timeout can be reclassified until it ends
 	bool suddenScoring = false;
 	uint32_t interruptedJamMs = 0;
 	bool resumeJam = false;
@@ -187,8 +185,8 @@ namespace {
 	Brightness brightness = Brightness::FULL;
 	bool buzzEnabled = true;
 
-	// Store one versioned NVS record so a confirmed edit is committed as a unit.
-	// Only configuration belongs here, never the draft or current game state.
+	// store one versioned NVS record so a confirmed edit is committed as a unit
+	// only configuration belongs here, never the draft or current game state
 	constexpr char SETTINGS_KEY[] = "config_v1";
 	struct SavedSettings {
 		uint8_t periodMinutes, jamSeconds, timeoutSeconds, timeoutCount, jrda;
@@ -277,7 +275,7 @@ namespace {
 	// display refresh throttle
 	uint32_t lastDrawAt = 0;
 
-	// Poll the status indicators independently of the display frame rate.
+	// poll the status indicators independently of the display frame rate
 	constexpr uint32_t STATUS_INTERVAL_MS = 1000;
 	constexpr uint32_t BATTERY_INTERVAL_MS = 15000;
 	int batteryLevel = 0;
@@ -298,7 +296,7 @@ namespace {
 		charging = M5.Power.isCharging() == m5::Power_Class::is_charging;
 		if (!batteryValid || now - lastBatteryAt >= BATTERY_INTERVAL_MS) {
 			const int level = M5.Power.getBatteryLevel();
-			// Keep the last reading on I2C failure and retry on the next poll.
+			// keep the last reading on I2C failure and retry on the next poll
 			if (level >= 0) {
 				batteryLevel = min(level, 100);
 				lastBatteryAt = now;
@@ -464,7 +462,7 @@ namespace {
 	}
 
 	bool canToggleSuddenScoring() {
-		// Allow an active choice to be undone even if JRDA was just switched off.
+		// allow an active choice to be undone even if JRDA was just switched off
 		return state == GameState::HALFTIME && (settings.jrda || suddenScoring);
 	}
 
@@ -481,7 +479,7 @@ namespace {
 		if (settingsOpen || adjustmentOverlay != AdjustmentOverlay::NONE) return HoldTarget::NONE;
 		const bool inTimeout = state == GameState::TIMEOUT;
 		HoldTarget hit = HoldTarget::NONE;
-		// Prefer the current target within a 10 px margin at shared edges.
+		// prefer the current target within a 10px margin at shared edges
 		auto check = [&](HoldTarget target, int left, int top, int right, int bottom) {
 			const int margin = target == pressedTarget ? 10 : 0;
 			if (x >= left - margin && x <= right + margin &&
@@ -509,7 +507,7 @@ namespace {
 		return hit;
 	}
 
-	// Shared layout for drawing, taps and press-and-hold repeats.
+	// shared layout for drawing, taps and press-and-hold repeats
 	constexpr int MENU_CENTER = 233;
 	constexpr int MENU_MINUS_X = 86;
 	constexpr int MENU_PLUS_X = 380;
@@ -550,7 +548,7 @@ namespace {
 	Input readInput() {
 		Input input;
 
-		// Both buttons take priority over sleep, game actions and touch gestures.
+		// both buttons take priority over sleep, game actions and touch gestures
 		const bool yellow = M5.BtnA.isPressed();
 		const bool blue = M5.BtnB.isPressed();
 		if (resetHold == ResetHold::IDLE && yellow && blue) {
@@ -569,7 +567,7 @@ namespace {
 					resetHold = ResetHold::WAIT_FOR_RELEASE;
 				}
 			}
-			// Consume both releases even if the countdown was cancelled.
+			// consume both releases even if the countdown was cancelled
 			if (!yellow && !blue) resetHold = ResetHold::IDLE;
 			return input;
 		}
@@ -928,7 +926,7 @@ namespace {
 
 	// pause play and enter an official timeout before a team/type is selected
 	void beginOfficialTimeout() {
-		// A timeout from lineup keeps the time captured at call-off.
+		// a timeout from lineup keeps the time captured at call-off
 		if (state == GameState::JAM) {
 			interruptedJamMs = settings.jrda && !overtime ? jamClock.remainingMs() : 0;
 			rollbackEarlyJam = jamClock.elapsedMs() < 3000 && jam > 0;
@@ -1018,7 +1016,7 @@ namespace {
 		}
 	}
 
-	// Run this once per frame, including when a settings or clock editor is open.
+	// run this once per frame, including when a settings or clock editor is open
 	void updateTimeoutClock() {
 		if (state != GameState::TIMEOUT) return;
 		if (timeoutMode == TimeoutMode::TEAM && timeoutClock.elapsedMs() >= activeTimeoutMs) {
@@ -1107,7 +1105,7 @@ namespace {
 				if (input.timeout) {
 					beginOfficialTimeout();
 				} else if (input.primary && !overtime && jamClock.elapsedMs() >= 3000) {
-					// The injury call may come during the following lineup.
+					// the injury call may come during the following lineup
 					if (settings.jrda) interruptedJamMs = jamClock.remainingMs();
 					jamClock.finish();
 				}
@@ -1130,8 +1128,8 @@ namespace {
 			case GameState::TIMEOUT:
 				if (input.next || input.previous) {
 					clearPendingTimeoutSelection();
-					// Don't let an already elapsed team timeout end the interruption
-					// while cycling past it to reach Injury.
+					// don't let an already elapsed team timeout end the interruption
+					// while cycling past it to reach Injury
 					const bool injuryAvailable = canSelectInjury();
 					const int modes = injuryAvailable ? 4 : 3;
 					const int step = input.next ? 1 : modes - 1;
@@ -1257,13 +1255,14 @@ namespace {
 		}
 	};
 
+	// draw settings button
 	void drawSettingButton(HoldTarget button, int x, int y) {
 		const bool pressed = pressedTarget == button;
 		canvas.fillCircle(x, y, 25, pressed ? COLOR_MINT : COLOR_DARK);
 		canvas.fillCircle(x, y, pressed ? 21 : 23, pressed ? 0x01E5 : 0x1082);
 	}
 
-	// Keep the hold feedback visible even when a finger covers the button.
+	// keep the hold feedback visible even when a finger covers the button
 	void drawHoldProgress() {
 		const char* label = "";
 		switch (pressedTarget) {
@@ -1404,7 +1403,7 @@ namespace {
 		canvas.drawString(rtcText, iconX + 18, y+2);
 	};
 
-	// All adjustment and navigation icons are seven pixels wide.
+	// all adjustment and navigation icons are seven pixels wide
 	void drawControlIcon(int x, int y, const unsigned char* icon, int height, int scale, uint16_t color) {
 		drawBitmap(x - 7 * scale / 2, y - height * scale / 2, icon, 7, height, scale, color);
 	}
@@ -1739,7 +1738,7 @@ void setup() {
 	pm1.begin(&M5.In_I2C, M5PM1_DEFAULT_ADDR, M5PM1_I2C_FREQ_100K);
 	pm1.setSingleResetDisable(false);
 
-	// Give the audio hardware time to stabilize before the splash whistle.
+	// give the audio hardware time to stabilize before the splash whistle
 	M5.Speaker.begin();
 	M5.Speaker.setVolume(static_cast<uint8_t>(volume));
 	delay(100);
