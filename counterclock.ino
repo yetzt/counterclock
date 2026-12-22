@@ -355,6 +355,42 @@ namespace {
 		return hit;
 	}
 
+	// Shared layout for drawing, taps and press-and-hold repeats.
+	constexpr int MENU_CENTER = 233;
+	constexpr int MENU_MINUS_X = 86;
+	constexpr int MENU_PLUS_X = 380;
+	constexpr int MENU_TITLE_Y = 86;
+	constexpr int MENU_ACTION_OFFSET = 66;
+	constexpr int MENU_ACTION_Y = 378;
+
+	int menuRowY(int row) {
+		return 175 + 110 * row;
+	}
+
+	int menuRowAt(int y) {
+		const int count = 2;
+		const int halfHeight = 48;
+		for (int row = 0; row < count; ++row) {
+			const int offset = y - menuRowY(row);
+			if (offset >= -halfHeight && offset < halfHeight) return row;
+		}
+		return -1;
+	}
+
+	int menuDirection(int x) {
+		if (abs(x - MENU_MINUS_X) <= 44) return -1;
+		if (abs(x - MENU_PLUS_X) <= 44) return 1;
+		return 0;
+	}
+
+	enum class MenuAction { NONE, CANCEL, DONE };
+	MenuAction menuActionAt(int x, int y, bool canCancel) {
+		if (abs(y - MENU_ACTION_Y) > 28) return MenuAction::NONE;
+		if (canCancel && abs(x - (MENU_CENTER - MENU_ACTION_OFFSET)) <= 63) return MenuAction::CANCEL;
+		const int doneX = MENU_CENTER + (canCancel ? MENU_ACTION_OFFSET : 0);
+		return abs(x - doneX) <= 63 ? MenuAction::DONE : MenuAction::NONE;
+	}
+
 	// convert physical buttons and touch gestures into one frame of input
 	Input readInput() {
 		Input input;
@@ -425,9 +461,7 @@ namespace {
 				abs(touch.x - touchStartX) < TAP_MOVE_THRESHOLD &&
 				abs(touch.y - touchStartY) < TAP_MOVE_THRESHOLD) {
 			const uint32_t heldFor = millis() - touchStartAt;
-			const bool onOverlayAdjustButton =
-				(touchStartY >= 140 && touchStartY <= 212) ||
-				(touchStartY >= 282 && touchStartY <= 354);
+			const bool onOverlayAdjustButton = menuRowAt(touchStartY) >= 0 && menuDirection(touchStartX) != 0;
 			if (onOverlayAdjustButton && heldFor >= OVERLAY_REPEAT_START_MS &&
 					(overlayRepeatNextAt == 0 || millis() >= overlayRepeatNextAt)) {
 				input.overlayTap = true;
@@ -611,33 +645,31 @@ namespace {
 		if (!input.overlayTap) return;
 
 		// finish or cancel from the bottom action buttons
-		if (input.overlayY >= 360) {
-			const bool cancelRtc = adjustmentOverlay == AdjustmentOverlay::RTC_TIME && input.overlayX < canvas.width() / 2;
-			if (adjustmentOverlay == AdjustmentOverlay::RTC_TIME && !cancelRtc) commitRtcTime();
+		const bool editingRtc = adjustmentOverlay == AdjustmentOverlay::RTC_TIME;
+		const auto action = menuActionAt(input.overlayX, input.overlayY, editingRtc);
+		if (action != MenuAction::NONE) {
+			if (editingRtc && action == MenuAction::DONE) commitRtcTime();
 			adjustmentOverlay = AdjustmentOverlay::NONE;
 			return;
 		}
 
-		// apply plus or minus to the selected column
-		const bool leftColumn = input.overlayX < canvas.width() / 2;
-		int direction = 0;
-		if (input.overlayY >= 140 && input.overlayY <= 212) direction = 1;
-		if (input.overlayY >= 282 && input.overlayY <= 354) direction = -1;
-		if (direction == 0) return;
+		const int row = menuRowAt(input.overlayY);
+		const int direction = menuDirection(input.overlayX);
+		if (row < 0 || direction == 0) return;
 		switch (adjustmentOverlay) {
 			case AdjustmentOverlay::PERIOD_CLOCK:
-				periodClock.adjustRemaining(direction * (leftColumn ? 60000 : 1000));
+				periodClock.adjustRemaining(direction * (row == 0 ? 60000 : 1000));
 				if (!periodClock.done()) periodZeroWarningSent = false;
 				break;
 			case AdjustmentOverlay::GAME_NUMBERS:
-				if (leftColumn) {
+				if (row == 0) {
 					period = constrain(period + direction, 1, 2);
 				} else {
 					jam = constrain(jam + direction, 0, 99);
 				}
 				break;
 			case AdjustmentOverlay::RTC_TIME:
-				if (leftColumn) {
+				if (row == 0) {
 					stagedRtcHour = (stagedRtcHour + direction + 24) % 24;
 				} else {
 					stagedRtcMinute = (stagedRtcMinute + direction + 60) % 60;
@@ -1097,88 +1129,67 @@ namespace {
 		drawBitmap(x - 7 * scale / 2, y - height * scale / 2, icon, 7, height, scale, color);
 	}
 
-	void drawOverlayValue(const char* label, const char* value, int x) {
+	void drawMenuIcon(int x, int y, int width, const unsigned char* icon, int height) {
+		canvas.fillRoundRect(x - width / 2, y - 25, width, 50, 14, COLOR_DARK);
+		drawControlIcon(x, y, icon, height, 4, COLOR_MINT);
+	}
+
+	void drawMenuButton(int x, int y, int width, const char* text, uint16_t color) {
+		canvas.fillRoundRect(x - width / 2, y - 25, width, 50, 14, COLOR_DARK);
 		canvas.setFont(&fonts::Font8x8C64);
-		canvas.setTextSize(1);
-		canvas.setTextColor(COLOR_GRAY);
 		canvas.setTextDatum(middle_center);
-		canvas.drawString(label, x, 120);
+		canvas.setTextSize(2);
+		canvas.setTextColor(color);
+		canvas.drawString(text, x, y);
+	}
 
-		canvas.fillRoundRect(x - 68, 140, 136, 72, 18, COLOR_MINT);
-		drawControlIcon(x, 176, plus_icon, 7, 6, BLACK);
+	void drawMenuHeader(const char* section, const char* title) {
+		drawStatusText(section, 44, COLOR_GRAY, 2);
+		drawStatusText(title, MENU_TITLE_Y, WHITE);
+	}
 
-		canvas.setFont(&CounterClockFont);
-		canvas.setTextSize(10);
-		canvas.setTextColor(WHITE);
-		canvas.drawString(value, x, 248);
+	void drawMenuRow(int row, const char* label) {
+		const int y = menuRowY(row);
+		drawMenuIcon(MENU_MINUS_X, y, 68, minus_icon, 7);
+		drawMenuIcon(MENU_PLUS_X, y, 68, plus_icon, 7);
+		drawStatusText(label, y - 25, COLOR_MINT, 2);
+	}
 
-		canvas.fillRoundRect(x - 68, 282, 136, 72, 18, COLOR_PURPLE);
-		drawControlIcon(x, 318, minus_icon, 7, 6, WHITE);
-	};
+	void drawMenuActions(bool canCancel) {
+		if (canCancel) drawMenuButton(MENU_CENTER - MENU_ACTION_OFFSET, MENU_ACTION_Y, 120, "CANCEL", COLOR_PINK);
+		drawMenuButton(MENU_CENTER + (canCancel ? MENU_ACTION_OFFSET : 0), MENU_ACTION_Y, 120, "DONE", COLOR_MINT);
+	}
 
-	// draw the overlay for changing the period clock, rtc clock, period and jam number
+	void drawNumberRow(int row, const char* label, int value, int digits = 2) {
+		drawMenuRow(row, label);
+		char text[12];
+		snprintf(text, sizeof(text), "%0*d", digits, value);
+		drawCounterClockText(text, menuRowY(row) + 10, WHITE, 8);
+	}
+
 	void drawAdjustmentOverlay() {
-		if (adjustmentOverlay == AdjustmentOverlay::NONE) return;
-
-		// FIXME positioning this sucks
-		canvas.fillRoundRect(34, 70, 398, 340, 42, BLACK);
-		canvas.drawRoundRect(34, 70, 398, 340, 42, COLOR_PURPLE);
-		canvas.drawFastVLine(canvas.width() / 2, 106, 250, COLOR_DARK);
-
-		// prepare labels and values for the selected adjustment type
-		const char* title = "";
-		char leftValue[8];
-		char rightValue[8];
-		const char* leftLabel = "";
-		const char* rightLabel = "";
-
 		switch (adjustmentOverlay) {
 			case AdjustmentOverlay::PERIOD_CLOCK: {
-				title = "PERIOD CLOCK";
-				leftLabel = "MINUTES";
-				rightLabel = "SECONDS";
+				drawMenuHeader("TIMEOUT", "PERIOD CLOCK");
 				const uint32_t seconds = (periodClock.remainingMs() + 999) / 1000;
-				snprintf(leftValue, sizeof(leftValue), "%02lu", static_cast<unsigned long>(seconds / 60));
-				snprintf(rightValue, sizeof(rightValue), "%02lu", static_cast<unsigned long>(seconds % 60));
+				drawNumberRow(0, "MINUTES", seconds / 60);
+				drawNumberRow(1, "SECONDS", seconds % 60);
 				break;
 			}
 			case AdjustmentOverlay::GAME_NUMBERS:
-				title = "GAME NUMBERS";
-				leftLabel = "PERIOD";
-				rightLabel = "JAM";
-				snprintf(leftValue, sizeof(leftValue), "%d", period);
-				snprintf(rightValue, sizeof(rightValue), "%02d", jam);
+				drawMenuHeader("TIMEOUT", "GAME NUMBERS");
+				drawNumberRow(0, "PERIOD", period, 1);
+				drawNumberRow(1, "JAM", jam);
 				break;
-			case AdjustmentOverlay::RTC_TIME: {
-				title = "REAL TIME";
-				leftLabel = "HOURS";
-				rightLabel = "MINUTES";
-				snprintf(leftValue, sizeof(leftValue), "%02d", stagedRtcHour);
-				snprintf(rightValue, sizeof(rightValue), "%02d", stagedRtcMinute);
+			case AdjustmentOverlay::RTC_TIME:
+				drawMenuHeader("TIMEOUT", "REAL TIME");
+				drawNumberRow(0, "HOURS", stagedRtcHour);
+				drawNumberRow(1, "MINUTES", stagedRtcMinute);
 				break;
-			}
 			case AdjustmentOverlay::NONE:
 				return;
 		}
-
-		drawStatusText(title, 88, COLOR_PURPLE, 1);
-		drawOverlayValue(leftLabel, leftValue, 145);
-		drawOverlayValue(rightLabel, rightValue, 321);
-
-		// buttons
-		canvas.setFont(&fonts::Font8x8C64);
-		canvas.setTextSize(1);
-		canvas.setTextColor(WHITE);
-		canvas.setTextDatum(middle_center);
-		if (adjustmentOverlay == AdjustmentOverlay::RTC_TIME) { // rtc editing can be cancelled
-			canvas.fillRoundRect(70, 365, 156, 34, 12, COLOR_PINK);
-			canvas.fillRoundRect(240, 365, 156, 34, 12, COLOR_DARK);
-			canvas.drawString("CANCEL", 148, 382);
-			canvas.drawString("DONE", 318, 382);
-		} else {
-			canvas.fillRoundRect(145, 365, 176, 34, 12, COLOR_DARK);
-			canvas.drawString("DONE", canvas.width() / 2, 382);
-		}
+		drawMenuActions(adjustmentOverlay == AdjustmentOverlay::RTC_TIME);
 	};
 
 	bool sleepHoldPromptVisible() {
@@ -1269,6 +1280,14 @@ namespace {
 		// throttle drawing
 		if (pressedTarget == HoldTarget::NONE && millis() - lastDrawAt < 80) return;
 		lastDrawAt = millis();
+		if (adjustmentOverlay != AdjustmentOverlay::NONE) {
+			canvas.fillScreen(BLACK);
+			drawAdjustmentOverlay();
+			drawRings();
+			drawSleepHoldOverlay();
+			canvas.pushSprite(0, 0);
+			return;
+		}
 
 		// replace the regular ui with feedback flash
 		if (millis() < screenFlashUntil) {
@@ -1326,8 +1345,6 @@ namespace {
 		drawFiveSecondButton();
 		drawOvertimeButton();
 
-		// adjustment overlays
-		drawAdjustmentOverlay();
 		drawSleepHoldOverlay();
 
 		// push to canvas
