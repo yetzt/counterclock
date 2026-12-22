@@ -51,9 +51,11 @@ Holding the left button for 3 seconds will turn the device to sleep. This will r
 	* Holding the Period Clock time will open an interface to adjust it
 	* Holding the Period and Jam numbers will open an interface to adjust them
 	* Holding the Real Time clock will open an interface to change it
-* Hold the speaker icon to cycle through normal (one wave), loud (two waves), and mute (crossed-out speaker). The stopwatch starts at normal volume.
+* Hold the speaker icon to cycle through normal (one wave), loud (two waves), and mute (crossed-out speaker). The default is normal volume.
 * Hold the vibration icon to toggle vibration independently.
-* Hold the brightness icin (bottom-left) for half a second to cycle through dim, medium, and full brightness. The stopwatch starts at full brightness.
+* Hold the brightness icon (bottom-left) for half a second to cycle through dim, medium, and full brightness. The default is full brightness.
+
+The watch saves volume, vibration and brightness automatically and restores them before the startup whistle.
 
 ### Game settings
 
@@ -69,7 +71,9 @@ Use the arrows or swipe horizontally to switch between **Clocks** and **Rules**.
 | Timeouts per team | 3 | 0, 1, 2, 3 or unlimited (∞) |
 | JRDA | Off | Placeholder; no gameplay effect yet |
 
-**Done** applies changes. **Cancel** or either physical button discards them. **Reset Defaults** on the Rules page restores all five defaults when you press **Done**. It leaves sound, vibration and brightness unchanged.
+**Done** applies and saves changes. **Cancel** or either physical button discards them. **Reset Defaults** on the Rules page restores all five defaults when you press **Done**. It leaves sound, vibration and brightness unchanged.
+
+Game settings and device preferences survive sleep, power-off and battery depletion. The current game still resets. Erasing flash also clears saved settings.
 
 Active clocks keep their current duration. New lengths apply to the next period, jam or team timeout. If a team timeout expires while Settings is open, the overlay closes and discards unconfirmed changes.
 

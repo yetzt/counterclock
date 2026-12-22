@@ -1,5 +1,6 @@
 #include <M5Unified.h>
 #include <M5PM1.h>
+#include <Preferences.h>
 #include <Wire.h>
 #include <esp_sleep.h>
 
@@ -169,6 +170,62 @@ namespace {
 	enum class Brightness : uint8_t { DIM = 64, MEDIUM = 127, FULL = 255 };
 	Brightness brightness = Brightness::FULL;
 	bool buzzEnabled = true;
+
+	// Store one versioned NVS record so a confirmed edit is committed as a unit.
+	// Only configuration belongs here, never the draft or current game state.
+	constexpr char SETTINGS_KEY[] = "config_v1";
+	struct SavedSettings {
+		uint8_t periodMinutes, jamSeconds, timeoutSeconds, timeoutCount, jrda;
+		Volume volume;
+		Brightness brightness;
+		uint8_t buzz;
+
+		bool valid() const {
+			return periodMinutes >= 5 && periodMinutes <= 60 && periodMinutes % 5 == 0 &&
+				jamSeconds >= 15 && jamSeconds <= 180 && jamSeconds % 5 == 0 &&
+				timeoutSeconds >= 15 && timeoutSeconds <= 180 && timeoutSeconds % 5 == 0 &&
+				timeoutCount <= UNLIMITED_TIMEOUTS && jrda <= 1 && buzz <= 1 &&
+				(volume == Volume::MUTED || volume == Volume::NORMAL || volume == Volume::LOUD) &&
+				(brightness == Brightness::DIM || brightness == Brightness::MEDIUM || brightness == Brightness::FULL);
+		}
+	};
+	static_assert(sizeof(SavedSettings) == 8, "Unexpected settings layout");
+	Preferences preferences;
+	SavedSettings lastSaved{};
+	bool preferencesReady = false;
+
+	void loadSettings() {
+		preferencesReady = preferences.begin("counterclock");
+		if (!preferencesReady) {
+			Serial.println("Settings storage unavailable; using defaults");
+			return;
+		}
+		if (!preferences.isKey(SETTINGS_KEY)) return;
+		SavedSettings saved{};
+		if (preferences.getBytes(SETTINGS_KEY, &saved, sizeof(saved)) != sizeof(saved) || !saved.valid()) {
+			Serial.println("Invalid saved settings; using defaults");
+			return;
+		}
+		lastSaved = saved;
+		settings = {saved.periodMinutes, saved.jamSeconds, saved.timeoutSeconds, saved.timeoutCount, saved.jrda != 0};
+		volume = saved.volume;
+		brightness = saved.brightness;
+		buzzEnabled = saved.buzz != 0;
+	}
+
+	void saveSettings() {
+		const SavedSettings saved{
+			static_cast<uint8_t>(settings.periodMinutes), static_cast<uint8_t>(settings.jamSeconds),
+			static_cast<uint8_t>(settings.timeoutSeconds), static_cast<uint8_t>(settings.timeoutCount),
+			settings.jrda, volume, brightness, buzzEnabled
+		};
+		if (memcmp(&saved, &lastSaved, sizeof(saved)) == 0) return;
+		if (!preferencesReady || preferences.putBytes(SETTINGS_KEY, &saved, sizeof(saved)) != sizeof(saved)) {
+			Serial.println("Could not save settings; changes are temporary");
+			return;
+		}
+		lastSaved = saved;
+	}
 
 	// active and queued feedback patterns plus screen-flash state
 	FeedbackSignal feedbackSignal = FeedbackSignal::NONE;
@@ -587,6 +644,7 @@ namespace {
 			}
 			M5.Power.setVibration(0);
 		}
+		if (input.cycleBrightness || input.cycleVolume || input.toggleBuzz) saveSettings();
 	};
 
 	// make one team timeout the only pending timeout selection
@@ -811,6 +869,7 @@ namespace {
 		if (action != MenuAction::NONE) {
 			if (action == MenuAction::DONE) {
 				settings = draft;
+				saveSettings();
 				if (state == GameState::WAIT) periodClock.setDuration(settings.periodMinutes * 60000UL);
 				if (timeoutMode != TimeoutMode::TEAM) activeTimeoutMs = settings.timeoutSeconds * 1000UL;
 			}
@@ -1502,6 +1561,8 @@ void setup() {
 	auto config = M5.config();
 	config.internal_spk = true;
 	M5.begin(config);
+	Serial.begin(115200);
+	loadSettings();
 
 	// set initial brightness, delay to avoid power stress
 	M5.Display.setBrightness(static_cast<uint8_t>(brightness));
@@ -1510,8 +1571,6 @@ void setup() {
 	// Initialize M5PM1
 	pm1.begin(&M5.In_I2C, M5PM1_DEFAULT_ADDR, M5PM1_I2C_FREQ_100K);
 	pm1.setSingleResetDisable(false);
-
-	Serial.begin(115200);
 
 	// Give the audio hardware time to stabilize before the splash whistle.
 	M5.Speaker.begin();
