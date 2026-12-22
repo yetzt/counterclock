@@ -94,6 +94,7 @@ namespace {
 		OFFICIAL,
 		TEAM,
 		REVIEW,
+		INJURY,
 	};
 
 	// editable values shown over the running timeout view
@@ -159,7 +160,11 @@ namespace {
 	int jam = 0;
 	uint32_t remainingAtJamEnd = 0;
 	bool overtime = false;
+	// Game-only JRDA state. A timeout can be reclassified until it ends.
 	bool suddenScoring = false;
+	uint32_t interruptedJamMs = 0;
+	bool resumeJam = false;
+	bool rollbackEarlyJam = false;
 
 	// team timeout and review availability, including pending ones
 	int spentTimeouts[2] = {0, 0};
@@ -273,6 +278,7 @@ namespace {
 					case TimeoutMode::OFFICIAL: return "OFFICIAL TIMEOUT";
 					case TimeoutMode::TEAM: return "TEAM TIMEOUT";
 					case TimeoutMode::REVIEW: return "OFFICIAL REVIEW";
+					case TimeoutMode::INJURY: return "INJURY TIMEOUT";
 				}
 			case GameState::HALFTIME: return "HALFTIME";
 			case GameState::END: return "END OF GAME";
@@ -402,6 +408,10 @@ namespace {
 
 	bool settingsAvailable() {
 		return state == GameState::WAIT || state == GameState::TIMEOUT || state == GameState::HALFTIME;
+	}
+
+	bool canSelectInjury() {
+		return settings.jrda && !overtime && !resumeJam && interruptedJamMs > 0;
 	}
 
 	bool canToggleSuddenScoring() {
@@ -769,6 +779,7 @@ namespace {
 					period = constrain(period + direction, 1, 2);
 				} else {
 					jam = constrain(jam + direction, 0, 99);
+					rollbackEarlyJam = false;
 				}
 				break;
 			case AdjustmentOverlay::RTC_TIME:
@@ -809,6 +820,9 @@ namespace {
 		remainingAtJamEnd = 0;
 		overtime = false;
 		suddenScoring = false;
+		interruptedJamMs = 0;
+		resumeJam = false;
+		rollbackEarlyJam = false;
 		spentTimeouts[0] = spentTimeouts[1] = 0;
 		settingsOpen = false;
 		reviewAvailable[0] = reviewAvailable[1] = true;
@@ -831,6 +845,7 @@ namespace {
 
 	// move to halftime or end-of-game and signal the transition
 	void finishPeriod() {
+		interruptedJamMs = 0;
 		state = period == 1 ? GameState::HALFTIME : GameState::END;
 		halftimeClock.reset();
 		if (state == GameState::HALFTIME) halftimeClock.start();
@@ -839,6 +854,15 @@ namespace {
 
 	// pause play and enter an official timeout before a team/type is selected
 	void beginOfficialTimeout() {
+		// A timeout from lineup keeps the time captured at call-off.
+		if (state == GameState::JAM) {
+			interruptedJamMs = settings.jrda && !overtime ? jamClock.remainingMs() : 0;
+			rollbackEarlyJam = jamClock.elapsedMs() < 3000 && jam > 0;
+			if (rollbackEarlyJam && !canSelectInjury()) {
+				--jam;
+				rollbackEarlyJam = false;
+			}
+		}
 		activeTimeoutMs = settings.timeoutSeconds * 1000UL;
 		remainingAtJamEnd = periodClock.remainingMs();
 		periodClock.pause();
@@ -861,10 +885,18 @@ namespace {
 		adjustmentOverlay = AdjustmentOverlay::NONE;
 		timeoutClock.reset();
 		reviewTeam = -1;
-		if (periodClock.done()) {
+		const bool injury = timeoutMode == TimeoutMode::INJURY && canSelectInjury();
+		if (injury) resumeJam = true;
+		if (!resumeJam) {
+			if (rollbackEarlyJam && jam > 0) --jam;
+			interruptedJamMs = 0;
+		}
+		rollbackEarlyJam = false;
+		if (periodClock.done() && !resumeJam) {
 			finishPeriod();
 		} else {
-			beginLineup(timeoutMode == TimeoutMode::OFFICIAL && remainingAtJamEnd < LINEUP_MS);
+			const bool official = timeoutMode == TimeoutMode::OFFICIAL || injury;
+			beginLineup(official && remainingAtJamEnd < LINEUP_MS);
 			rollingWhistle();
 		}
 	};
@@ -886,6 +918,7 @@ namespace {
 			if (action == MenuAction::DONE) {
 				settings = draft;
 				saveSettings();
+				if (!settings.jrda && timeoutMode == TimeoutMode::INJURY) timeoutMode = TimeoutMode::OFFICIAL;
 				if (state == GameState::WAIT) periodClock.setDuration(settings.periodMinutes * 60000UL);
 				if (timeoutMode != TimeoutMode::TEAM) activeTimeoutMs = settings.timeoutSeconds * 1000UL;
 			}
@@ -971,7 +1004,8 @@ namespace {
 					}
 				}
 
-				if (periodClock.done() && !overtime) {
+				if (state != GameState::LINEUP) break;
+				if (periodClock.done() && !overtime && !resumeJam) {
 					finishPeriod();
 				} else if (lineupClock.justReachedSecond(6) || lineupClock.justReachedSecond(5) || lineupClock.justReachedSecond(4) || lineupClock.justReachedSecond(3) || lineupClock.justReachedSecond(2) || lineupClock.justReachedSecond(1)) { // FIXME find a more elegant way to check this
 					timeWarningSignal();
@@ -979,10 +1013,16 @@ namespace {
 
 				if (state == GameState::LINEUP && lineupClock.done()) {
 					state = GameState::JAM;
-					jamClock.setDuration(suddenScoring && !overtime ? SUDDEN_SCORING_JAM_MS : settings.jamSeconds * 1000UL);
+					if (resumeJam) {
+						jamClock.setDuration(interruptedJamMs);
+						resumeJam = false;
+					} else {
+						jamClock.setDuration(suddenScoring && !overtime ? SUDDEN_SCORING_JAM_MS : settings.jamSeconds * 1000UL);
+						++jam;
+					}
+					interruptedJamMs = 0;
 					jamClock.start();
 					periodClock.start();
-					++jam;
 					jamStartSignal();
 				}
 				break;
@@ -991,9 +1031,10 @@ namespace {
 			// handle jam controls, final warning, and the next state
 			case GameState::JAM:
 				if (input.timeout) {
-					if (jamClock.elapsedMs() < 3000 && jam > 0) --jam;
 					beginOfficialTimeout();
 				} else if (input.primary && !overtime && jamClock.elapsedMs() >= 3000) {
+					// The injury call may come during the following lineup.
+					if (settings.jrda) interruptedJamMs = jamClock.remainingMs();
 					jamClock.finish();
 				}
 
@@ -1015,11 +1056,15 @@ namespace {
 			case GameState::TIMEOUT:
 				if (input.next || input.previous) {
 					clearPendingTimeoutSelection();
-					const int modes = 3;
+					// Don't let an already elapsed team timeout end the interruption
+					// while cycling past it to reach Injury.
+					const bool injuryAvailable = canSelectInjury();
+					const int modes = injuryAvailable ? 4 : 3;
 					const int step = input.next ? 1 : modes - 1;
 					do {
 						timeoutMode = static_cast<TimeoutMode>((static_cast<int>(timeoutMode) + step) % modes);
-					} while (timeoutMode == TimeoutMode::TEAM && settings.timeoutCount == 0);
+					} while (timeoutMode == TimeoutMode::TEAM && (settings.timeoutCount == 0 ||
+						(injuryAvailable && timeoutClock.elapsedMs() >= settings.timeoutSeconds * 1000UL)));
 					activeTimeoutMs = settings.timeoutSeconds * 1000UL;
 				}
 				if (timeoutMode != TimeoutMode::TEAM && input.primary) resumeFromTimeout();
@@ -1539,7 +1584,15 @@ namespace {
 		}
 
 		// draw the current status label
-		drawStatusText(statusLabel(), 300, statusColor(), 2);
+		const bool showResume = (state == GameState::TIMEOUT && timeoutMode == TimeoutMode::INJURY) ||
+		                        (state == GameState::LINEUP && resumeJam);
+		drawStatusText(statusLabel(), showResume ? 286 : 300, statusColor(), 2);
+		if (showResume) {
+			const unsigned seconds = (interruptedJamMs + 999) / 1000;
+			char resume[20];
+			snprintf(resume, sizeof(resume), "RESUME %02u:%02u", seconds / 60, seconds % 60);
+			drawStatusText(resume, 308, COLOR_MINT);
+		}
 
 		// draw timeut / review indicators
 		drawTeamIndicators(TEAM_LEFT_X, -1, 0);

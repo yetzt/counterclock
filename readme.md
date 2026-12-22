@@ -29,7 +29,7 @@ The right button always executes the next logical step in the game
 	* When the Period Clock is stopped: Go to 5 Seconds, Press again to start the Jam
 	* Otherwise: Immediately start the Jam
 * During Jam: Immediately end the Jam
-* During Official Timeout and Offical Review: End the Timeout and move to LineUp
+* During Official Timeout, Official Review or Injury Timeout: End the timeout and move to lineup
 * During Halftime: Start the next period
 * At the End: Start a new Game
 
@@ -37,7 +37,7 @@ The right button always executes the next logical step in the game
 
 On the Ready screen, press the left button to open Settings.
 The left button starts a Timeout during Jam and Lineup.
-During a Timeout, the left button switches between Official Timeout, Team Timeout and Official Review modes.
+During a timeout, the left button cycles through Official Timeout, Team Timeout, Official Review and, when available, Injury Timeout.
 
 Holding the left button for 3 seconds will turn the device to sleep. This will reset the current game state, but keep the real time clock ticking.
 
@@ -69,7 +69,7 @@ Use the arrows or swipe horizontally to switch between **Clocks** and **Rules**.
 | Jam | 2:00 | 15–180 seconds in 5-second steps |
 | Team timeout | 1:00 | 15–180 seconds in 5-second steps |
 | Timeouts per team | 3 | 0, 1, 2, 3 or unlimited (∞) |
-| JRDA | Off | Enables Sudden Scoring controls |
+| JRDA | Off | Enables Sudden Scoring and Injury Timeout controls |
 
 **Done** applies and saves changes. **Cancel** or either physical button discards them. **Reset Defaults** on the Rules page restores all five defaults when you press **Done**. It leaves sound, vibration and brightness unchanged.
 
@@ -81,13 +81,19 @@ Each team starts with the selected number of `T` markers. Changing a finite allo
 
 ### JRDA mode
 
-Enable **JRDA** under **Settings → Rules** and press **Done**. The watch remembers this preference. Sudden Scoring belongs to the current game only.
+Enable **JRDA** under **Settings → Rules** and press **Done**. The watch remembers this preference. Sudden Scoring and interrupted jams belong to the current game only.
 
 **Sudden Scoring:** At halftime, hold **SUDDEN SCORING** for two seconds to switch it on or off. A green button with a checkmark means on; an orange outline with an X means off. Release and hold again to change your choice before starting the next period. The orange `SS` header indicates 60-second regular jams. The five-second lineup shortcut stays available as usual. Overtime uses the configured jam duration.
 
+**Injury Timeout:** Press yellow during a regular jam or during the lineup immediately after a manual call-off. The watch preserves the time left at call-off, so time spent in lineup doesn't count against the jam. Injury is unavailable if the jam ran out of time.
+
+Cycle through the timeout modes with yellow until **INJURY TIMEOUT** appears. Check the `RESUME` time, then press blue to begin a fresh 30-second lineup. The period clock behaves as it does after an official timeout. The same jam resumes with its remaining time, even if the period clock has reached zero. No team timeout is charged.
+
+For example, stopping jam 7 with 43 seconds left and selecting Injury resumes jam 7 at `00:43`. This works during Sudden Scoring too. Injury is unavailable during overtime. The watch allows repeated injury resumptions in one jam for simplicity; officials must decide when the rules require a new jam.
+
 ### Automatic Actions
 
-* Jam and Period numbers are incremented at the start of the Jam or Period
+* Jam and period numbers advance at the start of each new jam or period. Resuming an injured jam keeps its number.
 * When the Lineup clock has run down, the next Jam will start
 * When the Jam clock has run down, the Jam will end
 * A Team Timeout ends after the configured duration (default 60 seconds) and starts a new Lineup
@@ -153,7 +159,7 @@ Pass `--port /dev/...` if the serial port is not detected automatically.
 * [x] Make 5 Seconds accessible via Button
 * [x] Visual Indicator of Touch Targets ~in Timeout Mode~
 * [x] Improve Settings Overlay Positioning
-* [x] JRDA mode with Sudden Scoring
+* [x] JRDA mode with Sudden Scoring and Jam Resume after Injury Calloffs
 * [ ] Write Manual
 * [ ] Make Demonstration Video
 
