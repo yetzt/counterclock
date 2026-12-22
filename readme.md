@@ -150,6 +150,8 @@ Alternatively, compile and upload from a terminal with:
 
 Pass `--port /dev/...` if the serial port is not detected automatically.
 
+The Ready screen shows the firmware version. `fla.sh` injects the current git release tag. Before the first tag it shows the short commit hash. A trailing `*` indicates uncommitted changes to tracked files. Arduino IDE builds and builds without Git metadata show `dev`.
+
 ## Additional Resources
 
 * [3D printable case](https://www.printables.com/model/1747065-m5stack-stopwatch-magnetic-grip-case)

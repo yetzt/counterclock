@@ -8,6 +8,10 @@
 #include "CounterClockFont.h"
 #include "bitmaps.h"
 
+#ifndef COUNTERCLOCK_VERSION
+#define COUNTERCLOCK_VERSION "dev"
+#endif
+
 namespace {
 
 	M5PM1 pm1;
@@ -58,6 +62,7 @@ namespace {
 	constexpr int BRIGHTNESS_X = VOLUME_X;
 	constexpr int BRIGHTNESS_Y = 362;
 	constexpr int BRIGHTNESS_TOP = 334;
+	constexpr int VERSION_Y = 170;
 	constexpr int SETTING_HALF_SIZE = 64;
 	constexpr uint32_t HOLD_MS = 500;
 	constexpr uint32_t SUDDEN_SCORING_HOLD_MS = 2000;
@@ -1623,9 +1628,11 @@ namespace {
 		}
 
 		// draw the current status label
-		const bool showResume = (state == GameState::TIMEOUT && timeoutMode == TimeoutMode::INJURY) ||
-		                        (state == GameState::LINEUP && resumeJam);
+		const bool showResume = (state == GameState::TIMEOUT && timeoutMode == TimeoutMode::INJURY) || (state == GameState::LINEUP && resumeJam);
 		drawStatusText(statusLabel(), showResume ? 286 : 300, statusColor(), 2);
+		if (state == GameState::WAIT) {
+			drawStatusText(COUNTERCLOCK_VERSION, VERSION_Y, COLOR_DARK, 2);
+		}
 		if (showResume) {
 			const unsigned seconds = (interruptedJamMs + 999) / 1000;
 			char resume[20];

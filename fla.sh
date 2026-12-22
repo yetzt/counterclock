@@ -156,6 +156,18 @@ if [ "$FRESH" -eq 1 ]; then
 	trap 'rm -rf -- "$BUILD_DIR"' EXIT
 fi
 
+firmware_version() {
+	version=$(git -C "$SKETCH_DIR" describe --tags --match 'v[0-9]*' --always --abbrev=7 --dirty='*' 2>/dev/null) || version=dev
+	# Keep the compiler flag safe and the label within 24 C64 characters.
+	case "$version" in
+		*[!a-zA-Z0-9.*+-]*) version=dev ;;
+	esac
+	if [ "${#version}" -gt 24 ]; then
+		version=$(git -C "$SKETCH_DIR" describe --always --match '' --abbrev=7 --dirty='*' 2>/dev/null) || version=dev
+	fi
+	echo "$version"
+}
+
 compile_cmd() {
 	# Reusing Arduino CLI's include cache can stall library discovery.
 	# Keep the compiled sketch, libraries and core for incremental builds.
@@ -163,6 +175,9 @@ compile_cmd() {
 		rm -f -- "$BUILD_DIR/includes.cache"
 	fi
 	set -- compile --fqbn "$FQBN" --build-path "$BUILD_DIR" --jobs "$JOBS"
+	version=$(firmware_version)
+	echo "Firmware: $version"
+	set -- "$@" --build-property "compiler.cpp.extra_flags=-DCOUNTERCLOCK_VERSION=\"$version\""
 	if [ "$DEBUG" -eq 1 ]; then
 		set -- "$@" -v --log --log-level debug
 	fi
