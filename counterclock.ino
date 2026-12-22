@@ -17,12 +17,31 @@ namespace {
 	M5PM1 pm1;
 
 	void enterL1Sleep() {
-		// keep L1 (IMU + RTC) powered during M5PM1 sleep
-		pm1.setLdoEnable(true);       // L1 ON
-		pm1.ldoSetPowerHold(true);    // Hold L1 power
-		pm1.setLedEnLevel(true);      // Keep LED enabled
-		// put the ESP32 to sleep while the M5PM1 cuts main power
+		// verify rtc power retention before shutting down any peripherals
+		bool held = false;
+		if (pm1.setLdoEnable(true) != M5PM1_OK ||
+				pm1.ldoSetPowerHold(true) != M5PM1_OK ||
+				pm1.ldoGetPowerHold(&held) != M5PM1_OK || !held) {
+			Serial.println("Sleep cancelled: could not confirm L1 power hold");
+			return;
+		}
+
+		const bool speakerRunning = M5.Speaker.isRunning();
+		const uint8_t speakerVolume = M5.Speaker.getVolume();
+		M5.Power.setVibration(0);
+		M5.Speaker.end();
+		M5.Display.sleep();
+
+		// enter deep sleep immediately while the pm1 cuts main power
 		if (pm1.shutdown() == M5PM1_OK) esp_deep_sleep_start();
+
+		// recover from a failed shutdown without resetting the game
+		M5.Display.wakeup();
+		if (speakerRunning) {
+			M5.Speaker.begin();
+			M5.Speaker.setVolume(speakerVolume);
+		}
+		Serial.println("Sleep cancelled: PM1 shutdown failed");
 	}
 
 	// clock durations and timeout limits
@@ -1886,9 +1905,7 @@ void loop() {
 		M5.Power.setVibration(0);
 	}
 	if (input.sleep) {
-		drawScreen();
 		enterL1Sleep();
-		return;
 	}
 
 	// warning when period clock is down while jam is running
