@@ -67,7 +67,7 @@ The watch saves volume, vibration and brightness automatically and restores them
 
 Hold the bottom-right wrench for half a second on the Ready screen, during a timeout, or at halftime. On the Ready screen you can also press the yellow button.
 
-Use the arrows or swipe horizontally to switch between **Clocks** and **Rules**. Tap `−` or `+` to adjust a value, or hold to repeat.
+Use the arrows or swipe horizontally to switch between **Clocks**, **Rules** and **Touch**. Tap `−` or `+` to adjust a value, or hold to repeat.
 
 | Setting | Default | Options |
 |---|---|---|
@@ -77,13 +77,15 @@ Use the arrows or swipe horizontally to switch between **Clocks** and **Rules**.
 | Timeouts per team | 3 | 0, 1, 2, 3 or unlimited (∞) |
 | JRDA | Off | Enables Sudden Scoring and Injury Timeout controls |
 
-**Done** applies and saves changes. **Cancel** or either physical button discards them. **Reset Defaults** on the Rules page restores all five defaults when you press **Done**. It leaves sound, vibration and brightness unchanged.
+**Done** applies and saves game changes. **Cancel** or either physical button discards them from the main settings pages. **Reset Defaults** on the Rules page restores all five defaults when you press **Done**. It leaves sound, vibration and brightness unchanged.
 
 Game settings and device preferences survive sleep, power-off and battery depletion. The current game still resets. Erasing flash also clears saved settings.
 
 Active clocks keep their current duration. New lengths apply to the next period, jam or team timeout. If a team timeout expires while Settings is open, the overlay closes and discards unconfirmed changes.
 
 Each team starts with the selected number of `T` markers. Changing a finite allowance preserves timeouts already used. Zero disables team timeouts. With unlimited timeouts, the `T` and infinity symbol stay available after each use.
+
+On the **Touch** page, select **Calibrate Touch** and tap the center of each highlighted target. On the preview screen, touch the display to check that the dot follows your finger. Press blue to save or yellow to cancel. Calibration saves separately from game settings and survives power cycles. **Reset Calibration** restores the default mapping after you confirm with blue.
 
 ### JRDA mode
 

@@ -6,6 +6,7 @@
 
 #include "CounterClockTimer.h"
 #include "CounterClockFont.h"
+#include "TouchCalibration.h"
 #include "bitmaps.h"
 
 #ifndef COUNTERCLOCK_VERSION
@@ -56,7 +57,17 @@ namespace {
 	};
 	GameSettings settings, draft;
 	bool settingsOpen = false;
-	bool rulesPage = false;
+	enum class SettingsPage { CLOCKS, RULES, TOUCH, COUNT };
+	SettingsPage settingsPage = SettingsPage::CLOCKS;
+	enum class TouchSetup { MENU, CAPTURE, PREVIEW, RESET };
+	TouchSetup touchSetup = TouchSetup::MENU;
+	constexpr TouchPosition TOUCH_TARGETS[4] = {{137, 147}, {329, 147}, {329, 317}, {137, 317}};
+	TouchPosition touchSamples[4]{};
+	int touchTarget = 0;
+	bool samplingTouch = false;
+	TouchPosition previewDot{-1, -1};
+	TouchCalibration touchDraft;
+	const char* touchNotice = "";
 	bool defaultsStaged = false;
 	uint32_t activeTimeoutMs = settings.timeoutSeconds * 1000UL;
 	constexpr uint32_t LINEUP_MS = 30UL * 1000UL; // 0:30
@@ -151,7 +162,7 @@ namespace {
 		bool cycleBrightness = false;
 		bool openSettings = false;
 		bool toggleSuddenScoring = false;
-		bool changePage = false;
+		int changePage = 0;
 		bool toggleBuzz = false;
 		int teamTimeout = -1;
 		int teamReview = -1;
@@ -227,6 +238,29 @@ namespace {
 	Preferences preferences;
 	SavedSettings lastSaved{};
 	bool preferencesReady = false;
+	constexpr char TOUCH_KEY[] = "touch_v1";
+
+	void loadTouchCalibration() {
+		TouchCalibration saved;
+		if (M5.Display.touch() && preferencesReady &&
+				preferences.getBytesLength(TOUCH_KEY) == sizeof(saved) &&
+				preferences.getBytes(TOUCH_KEY, &saved, sizeof(saved)) == sizeof(saved) &&
+				saved.valid()) {
+			M5.Display.panel()->setCalibrateAffine(saved.affine);
+		}
+	}
+
+	bool saveTouchCalibration(bool factory) {
+		if (!M5.Display.touch() || !preferencesReady) return false;
+		if (factory) {
+			if (preferences.isKey(TOUCH_KEY) && !preferences.remove(TOUCH_KEY)) return false;
+			M5.Display.panel()->touchCalibrate();
+		} else {
+			if (preferences.putBytes(TOUCH_KEY, &touchDraft, sizeof(touchDraft)) != sizeof(touchDraft)) return false;
+			M5.Display.panel()->setCalibrateAffine(touchDraft.affine);
+		}
+		return true;
+	}
 
 	void loadSettings() {
 		preferencesReady = preferences.begin("counterclock");
@@ -616,6 +650,8 @@ namespace {
 		input.primary = M5.BtnB.wasPressed();
 		input.previous = M5.BtnB.wasHold() && M5.BtnB.wasReleased();
 
+		if (settingsOpen && touchSetup != TouchSetup::MENU) return input;
+
 		// record the origin and start time of a new touch
 		auto touch = M5.Touch.getDetail();
 		if (touch.wasPressed()) {
@@ -662,7 +698,8 @@ namespace {
 			const uint32_t heldFor = millis() - touchStartAt;
 			const int row = menuRowAt(touchStartY);
 			const bool onOverlayAdjustButton = row >= 0 && menuDirection(touchStartX) != 0 &&
-				(!settingsOpen || !rulesPage || row == 0);
+				(!settingsOpen || settingsPage == SettingsPage::CLOCKS ||
+					(settingsPage == SettingsPage::RULES && row == 0));
 			if (onOverlayAdjustButton && heldFor >= OVERLAY_REPEAT_START_MS &&
 					(overlayRepeatNextAt == 0 || millis() >= overlayRepeatNextAt)) {
 				input.overlayTap = true;
@@ -684,7 +721,7 @@ namespace {
 
 			// send taps to an open adjustment overlay
 			if (settingsOpen && !touchHoldHandled && isSwipe && abs(dx) > abs(dy)) {
-				input.changePage = true;
+				input.changePage = dx < 0 ? 1 : -1;
 			} else if (!touchHoldHandled && (settingsOpen || adjustmentOverlay != AdjustmentOverlay::NONE) &&
 					isTap) {
 				input.overlayTap = true;
@@ -1001,15 +1038,68 @@ namespace {
 		}
 	};
 
+	void updateTouchSetup(const Input& input) {
+		if (input.timeout) {
+			touchSetup = TouchSetup::MENU;
+			touchNotice = "";
+			return;
+		}
+		if (input.primary && (touchSetup == TouchSetup::RESET || touchSetup == TouchSetup::PREVIEW)) {
+			touchNotice = saveTouchCalibration(touchSetup == TouchSetup::RESET) ? "SAVED" : "COULD NOT SAVE";
+			touchSetup = TouchSetup::MENU;
+			return;
+		}
+		if (touchSetup == TouchSetup::RESET) return;
+		if (resetHold != ResetHold::IDLE) {
+			samplingTouch = false;
+			return;
+		}
+
+		const auto& touch = M5.Touch.getDetail();
+		const auto& raw = M5.Touch.getTouchPointRaw();
+		const TouchPosition position{raw.x, raw.y};
+		if (touchSetup == TouchSetup::PREVIEW) {
+			if (touch.isPressed()) previewDot = touchDraft.position(position);
+			return;
+		}
+		if (touch.wasPressed()) {
+			touchSamples[touchTarget] = position;
+			samplingTouch = true;
+		}
+		if (samplingTouch && touch.isPressed()) {
+			const auto sample = touchSamples[touchTarget];
+			if (abs(position.x - sample.x) > 8 || abs(position.y - sample.y) > 8) samplingTouch = false;
+		}
+		if (!samplingTouch || !touch.wasReleased()) return;
+		samplingTouch = false;
+		if (++touchTarget != sizeof(TOUCH_TARGETS) / sizeof(TOUCH_TARGETS[0])) return;
+		if (touchDraft.fit(touchSamples, TOUCH_TARGETS)) {
+			touchSetup = TouchSetup::PREVIEW;
+			previewDot = {-1, -1};
+		} else {
+			touchSetup = TouchSetup::MENU;
+			touchNotice = "TRY AGAIN";
+		}
+	}
+
 	void updateSettings(const Input& input) {
+		if (touchSetup != TouchSetup::MENU) {
+			updateTouchSetup(input);
+			return;
+		}
 		if (input.primary || input.timeout) {
 			settingsOpen = false;
 			return;
 		}
 		const int x = input.overlayX, y = input.overlayY;
-		if (input.changePage || (input.overlayTap && abs(y - MENU_TITLE_Y) <= 30 &&
-				abs(abs(x - MENU_CENTER) - MENU_NAV_OFFSET) <= 40)) {
-			rulesPage = !rulesPage;
+		int step = input.changePage;
+		if (input.overlayTap && abs(y - MENU_TITLE_Y) <= 30 &&
+				abs(abs(x - MENU_CENTER) - MENU_NAV_OFFSET) <= 40) {
+			step = x < MENU_CENTER ? -1 : 1;
+		}
+		if (step) {
+			constexpr int pages = static_cast<int>(SettingsPage::COUNT);
+			settingsPage = static_cast<SettingsPage>((static_cast<int>(settingsPage) + step + pages) % pages);
 			return;
 		}
 		if (!input.overlayTap) return;
@@ -1025,10 +1115,23 @@ namespace {
 			settingsOpen = false;
 			return;
 		}
+		if (settingsPage == SettingsPage::TOUCH) {
+			if (M5.Display.touch() && abs(x - MENU_CENTER) <= 120) {
+				if (abs(y - 170) <= 28) {
+					touchTarget = 0;
+					samplingTouch = false;
+					touchNotice = "";
+					touchSetup = TouchSetup::CAPTURE;
+				} else if (abs(y - 280) <= 28) {
+					touchSetup = TouchSetup::RESET;
+				}
+			}
+			return;
+		}
 		const int row = menuRowAt(y);
 		const int direction = menuDirection(x);
 		defaultsStaged = false;
-		if (rulesPage) {
+		if (settingsPage == SettingsPage::RULES) {
 			if (row == 0) draft.timeoutCount = constrain(draft.timeoutCount + direction, 0, UNLIMITED_TIMEOUTS);
 			if (row == 1 && x >= 100 && x <= 366) draft.jrda = !draft.jrda;
 			if (row == 2 && x >= 100 && x <= 366) {
@@ -1065,7 +1168,9 @@ namespace {
 		if (settingsAvailable() && adjustmentOverlay == AdjustmentOverlay::NONE &&
 				(input.openSettings || (state == GameState::WAIT && input.timeout))) {
 			draft = settings;
-			rulesPage = false;
+			settingsPage = SettingsPage::CLOCKS;
+			touchSetup = TouchSetup::MENU;
+			touchNotice = "";
 			defaultsStaged = false;
 			settingsOpen = true;
 			updateTimeoutClock();
@@ -1455,7 +1560,7 @@ namespace {
 	void drawMenuHeader(const char* section, const char* title) {
 		drawStatusText(section, 44, COLOR_GRAY, 2);
 		drawStatusText(title, MENU_TITLE_Y, WHITE);
-		if (settingsOpen) {
+		if (settingsOpen && touchSetup == TouchSetup::MENU) {
 			drawMenuIcon(MENU_CENTER - MENU_NAV_OFFSET, MENU_TITLE_Y, 54, left, 5);
 			drawMenuIcon(MENU_CENTER + MENU_NAV_OFFSET, MENU_TITLE_Y, 54, right, 5);
 		}
@@ -1614,7 +1719,53 @@ namespace {
 		canvas.fillArc(canvas.width() / 2, canvas.height() / 2, radius - 4, radius + 4, 270, 270 + endAngle, color);
 	}
 
+	void drawTouchSettings() {
+		drawMenuHeader("SETTINGS", "TOUCH");
+		switch (touchSetup) {
+			case TouchSetup::MENU:
+				if (M5.Display.touch()) {
+					drawMenuButton(MENU_CENTER, 170, 240, "CALIBRATE", COLOR_MINT);
+					drawMenuButton(MENU_CENTER, 280, 240, "RESET", COLOR_PINK);
+					drawStatusText(touchNotice, 330, WHITE);
+				} else {
+					drawStatusText("TOUCH UNAVAILABLE", 233, WHITE);
+				}
+				drawMenuActions(true);
+				break;
+			case TouchSetup::CAPTURE:
+				for (int i = 0; i < 4; ++i) {
+					const auto target = TOUCH_TARGETS[i];
+					const uint16_t color = i == touchTarget ? COLOR_MINT : COLOR_DARK;
+					canvas.drawCircle(target.x, target.y, 13, color);
+					canvas.drawFastHLine(target.x - 6, target.y, 13, color);
+					canvas.drawFastVLine(target.x, target.y - 6, 13, color);
+				}
+				drawStatusText("TAP THE GREEN TARGET", 233, WHITE);
+				drawStatusText("YELLOW: CANCEL", 378, COLOR_ORANGE);
+				break;
+			case TouchSetup::PREVIEW:
+				drawStatusText("TOUCH TO CHECK ALIGNMENT", 119, WHITE, 1);
+				for (const auto& target : TOUCH_TARGETS) canvas.drawCircle(target.x, target.y, 13, COLOR_DARK);
+				if (previewDot.x >= 0 && previewDot.y >= 0) {
+					canvas.fillCircle(previewDot.x, previewDot.y, 5, COLOR_MINT);
+				}
+				drawStatusText("BLUE: SAVE", 365, COLOR_MINT);
+				drawStatusText("YELLOW: CANCEL", 389, COLOR_ORANGE);
+				break;
+			case TouchSetup::RESET:
+				drawStatusText("RESTORE FACTORY MAPPING?", 233, WHITE);
+				drawStatusText("BLUE: RESET", 365, COLOR_MINT);
+				drawStatusText("YELLOW: CANCEL", 389, COLOR_ORANGE);
+				break;
+		}
+	}
+
 	void drawSettings() {
+		if (settingsPage == SettingsPage::TOUCH) {
+			drawTouchSettings();
+			return;
+		}
+		const bool rulesPage = settingsPage == SettingsPage::RULES;
 		drawMenuHeader("SETTINGS", rulesPage ? "RULES" : "CLOCKS");
 		if (rulesPage) {
 			if (draft.timeoutCount == UNLIMITED_TIMEOUTS) {
@@ -1657,7 +1808,12 @@ namespace {
 		int periodRing = ringPosition(PERIOD_RADIUS, periodClock.remainingMs(), periodClock.durationMs());
 		int phaseRing = 0;
 		int periodNumber = period, jamNumber = jam;
-		bool rules = false, defaults = false;
+		SettingsPage page = SettingsPage::CLOCKS;
+		TouchSetup calibration = TouchSetup::MENU;
+		int calibrationTarget = 0;
+		TouchPosition dot{-1, -1};
+		const char* notice = nullptr;
+		bool defaults = false;
 		GameSettings values;
 		int hour = 0, minute = 0;
 		uint32_t seconds = 0, resumeMs = 0;
@@ -1686,7 +1842,13 @@ namespace {
 			frame.periodSeconds = periodClock.remainingSecondsCeil();
 		}
 		if (settingsOpen) {
-			frame.rules = rulesPage;
+			frame.page = settingsPage;
+			if (settingsPage == SettingsPage::TOUCH) {
+				frame.calibration = touchSetup;
+				frame.calibrationTarget = touchTarget;
+				frame.dot = previewDot;
+				frame.notice = touchNotice;
+			}
 			frame.defaults = defaultsStaged;
 			frame.values = draft;
 			return frame;
@@ -1879,6 +2041,7 @@ void setup() {
 
 	// create the full-screen sprite used for flicker-free drawing
 	M5.Display.setRotation(0);
+	loadTouchCalibration();
 	canvas.setColorDepth(16);
 	canvas.createSprite(M5.Display.width(), M5.Display.height());
 	canvas.setTextWrap(false);
