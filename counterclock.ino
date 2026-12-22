@@ -23,8 +23,15 @@ namespace {
 	}
 
 	// clock durations and timeout limits
-	constexpr uint32_t PERIOD_MS = 30UL * 60UL * 1000UL; // 30:00
-	constexpr uint32_t JAM_MS = 2UL * 60UL * 1000UL; // 2:00
+	constexpr int UNLIMITED_TIMEOUTS = 4;
+	struct GameSettings {
+		int periodMinutes = 30;
+		int jamSeconds = 120;
+		int timeoutSeconds = 60;
+		int timeoutCount = 3;
+	};
+	GameSettings settings;
+	uint32_t activeTimeoutMs = settings.timeoutSeconds * 1000UL;
 	constexpr uint32_t LINEUP_MS = 30UL * 1000UL; // 0:30
 	constexpr uint32_t OVERTIME_LINEUP_MS = 60UL * 1000UL; // 1:00
 	constexpr uint32_t TIMEOUT_LIMIT_MS = 60UL * 60UL * 1000UL; // 1:00:00
@@ -123,8 +130,8 @@ namespace {
 	};
 
 	// independent clocks used by each game state
-	CounterClockTimer periodClock(PERIOD_MS);
-	CounterClockTimer jamClock(JAM_MS);
+	CounterClockTimer periodClock(settings.periodMinutes * 60000UL);
+	CounterClockTimer jamClock(settings.jamSeconds * 1000UL);
 	CounterClockTimer lineupClock(LINEUP_MS);
 	CounterClockTimer timeoutClock(TIMEOUT_LIMIT_MS);
 	CounterClockTimer halftimeClock(HALFTIME_MS);
@@ -144,7 +151,7 @@ namespace {
 	bool overtime = false;
 
 	// team timeout and review availability, including pending ones
-	int teamTimeouts[2] = {3, 3};
+	int spentTimeouts[2] = {0, 0};
 	bool reviewAvailable[2] = {true, true};
 	bool reviewRetained[2] = {false, false};
 	int reviewTeam = -1;
@@ -326,6 +333,11 @@ namespace {
 			(pendingSelection && timeoutMode == TimeoutMode::REVIEW && reviewTeam == team);
 	}
 
+	int remainingTimeouts(int team) {
+		if (settings.timeoutCount == UNLIMITED_TIMEOUTS) return UNLIMITED_TIMEOUTS;
+		return max(0, settings.timeoutCount - spentTimeouts[team]);
+	}
+
 	HoldTarget holdTargetAt(int x, int y) {
 		if (adjustmentOverlay != AdjustmentOverlay::NONE) return HoldTarget::NONE;
 		const bool inTimeout = state == GameState::TIMEOUT;
@@ -341,8 +353,8 @@ namespace {
 			check(HoldTarget::GAME_NUMBERS, 125, 30, 341, 96);
 			check(HoldTarget::PERIOD_CLOCK, 125, 97, 341, 165);
 			check(HoldTarget::RTC_TIME, 110, 394, 356, 465);
-			check(HoldTarget::LEFT_TIMEOUT, 0, 134, 116, 282);
-			check(HoldTarget::RIGHT_TIMEOUT, 350, 134, 466, 282);
+			if (remainingTimeouts(0)) check(HoldTarget::LEFT_TIMEOUT, 0, 134, 116, 282);
+			if (remainingTimeouts(1)) check(HoldTarget::RIGHT_TIMEOUT, 350, 134, 466, 282);
 			if (canSelectReview(0)) check(HoldTarget::LEFT_REVIEW, 0, 283, 116, BRIGHTNESS_TOP - 1);
 			if (canSelectReview(1)) check(HoldTarget::RIGHT_REVIEW, 350, 283, 466, 372);
 		}
@@ -562,7 +574,7 @@ namespace {
 	// make one team timeout the only pending timeout selection
 	void beginTeamTimeout(int team) {
 		if (state != GameState::TIMEOUT) return;
-		if (teamTimeouts[team] <= 0) {
+		if (!remainingTimeouts(team)) {
 			screenFlashColor = RED;
 			screenFlashUntil = millis() + 350;
 			return;
@@ -683,8 +695,8 @@ namespace {
 	// commit the single pending timeout or review when leaving timeout mode
 	void finalizeTimeoutChanges() {
 		if (pendingSelection && reviewTeam >= 0) {
-			if (timeoutMode == TimeoutMode::TEAM && teamTimeouts[reviewTeam] > 0) {
-				--teamTimeouts[reviewTeam];
+			if (timeoutMode == TimeoutMode::TEAM && settings.timeoutCount != UNLIMITED_TIMEOUTS) {
+				++spentTimeouts[reviewTeam];
 			} else if (timeoutMode == TimeoutMode::REVIEW) {
 				reviewAvailable[reviewTeam] = pendingReviewRetained;
 				reviewRetained[reviewTeam] = pendingReviewRetained;
@@ -695,8 +707,8 @@ namespace {
 
 	// restore all game clocks, timeouts, and ui state
 	void resetGame() {
-		periodClock.reset();
-		jamClock.reset();
+		periodClock.setDuration(settings.periodMinutes * 60000UL);
+		jamClock.setDuration(settings.jamSeconds * 1000UL);
 		lineupClock.setDuration(LINEUP_MS);
 		lineupClock.reset();
 		timeoutClock.reset();
@@ -705,7 +717,7 @@ namespace {
 		jam = 0;
 		remainingAtJamEnd = 0;
 		overtime = false;
-		teamTimeouts[0] = teamTimeouts[1] = 3;
+		spentTimeouts[0] = spentTimeouts[1] = 0;
 		reviewAvailable[0] = reviewAvailable[1] = true;
 		reviewRetained[0] = reviewRetained[1] = false;
 		clearPendingTimeoutSelection();
@@ -734,6 +746,7 @@ namespace {
 
 	// pause play and enter an official timeout before a team/type is selected
 	void beginOfficialTimeout() {
+		activeTimeoutMs = settings.timeoutSeconds * 1000UL;
 		remainingAtJamEnd = periodClock.remainingMs();
 		periodClock.pause();
 		lineupClock.reset();
@@ -760,19 +773,24 @@ namespace {
 		}
 	};
 
+	// Run this once per frame, including when an adjustment overlay is open.
+	void updateTimeoutClock() {
+		if (state != GameState::TIMEOUT) return;
+		if (timeoutMode == TimeoutMode::TEAM && timeoutClock.elapsedMs() >= activeTimeoutMs) {
+			resumeFromTimeout();
+		} else if (timeoutClock.ticked()) {
+			const uint32_t displayedElapsed = (timeoutClock.elapsedMs() + 999) / 1000;
+			if (displayedElapsed == activeTimeoutMs / 1000 - 10) timeWarningSignal();
+		}
+	}
+
 	// advance the game state depending on inputs and events
 	void updateState(const Input& input) {
 
 		// keep timeout limits and warnings active behind an adjustment overlay
 		if (state == GameState::TIMEOUT && (adjustmentOverlay != AdjustmentOverlay::NONE || input.openOverlay != AdjustmentOverlay::NONE)) {
 			updateAdjustmentOverlay(input);
-			if (timeoutMode == TimeoutMode::TEAM && timeoutClock.elapsedSeconds() >= 60) {
-				resumeFromTimeout();
-			}
-			if (timeoutClock.ticked()) {
-				const uint32_t displayedElapsed = (timeoutClock.elapsedMs() + 999) / 1000;
-				if (displayedElapsed == 50) timeWarningSignal();
-			}
+			updateTimeoutClock();
 			return;
 		}
 
@@ -809,7 +827,7 @@ namespace {
 
 				if (state == GameState::LINEUP && lineupClock.done()) {
 					state = GameState::JAM;
-					jamClock.reset();
+					jamClock.setDuration(settings.jamSeconds * 1000UL);
 					jamClock.start();
 					periodClock.start();
 					++jam;
@@ -842,36 +860,19 @@ namespace {
 				}
 			break;
 
-			// change timeout type, enforce limits, and emit the 50-second warning
-			case GameState::TIMEOUT: // {
-				if (input.next) {
+			case GameState::TIMEOUT:
+				if (input.next || input.previous) {
 					clearPendingTimeoutSelection();
-					timeoutMode = static_cast<TimeoutMode>((static_cast<int>(timeoutMode) + 1) % 3);
+					const int modes = 3;
+					const int step = input.next ? 1 : modes - 1;
+					do {
+						timeoutMode = static_cast<TimeoutMode>((static_cast<int>(timeoutMode) + step) % modes);
+					} while (timeoutMode == TimeoutMode::TEAM && settings.timeoutCount == 0);
+					activeTimeoutMs = settings.timeoutSeconds * 1000UL;
 				}
-				if (input.previous) {
-					clearPendingTimeoutSelection();
-					timeoutMode = static_cast<TimeoutMode>((static_cast<int>(timeoutMode) + 2) % 3);
-				}
-
-				switch (timeoutMode) {
-					case TimeoutMode::OFFICIAL:
-						if (input.primary) resumeFromTimeout();
-					break;
-					case TimeoutMode::TEAM:
-						if (timeoutClock.elapsedSeconds() >= 60) resumeFromTimeout();
-					break;
-					case TimeoutMode::REVIEW:
-						if (input.primary) resumeFromTimeout();
-					break;
-				}
-
-				if (timeoutClock.ticked()) {
-					// the elapsed clock is displayed with a ceiling, so warn as it changes to 0:50
-					const uint32_t displayedElapsed = (timeoutClock.elapsedMs() + 999) / 1000;
-					if (displayedElapsed == 50) timeWarningSignal();
-				}
+				if (timeoutMode != TimeoutMode::TEAM && input.primary) resumeFromTimeout();
+				else updateTimeoutClock();
 			break;
-			// }
 
 			// start period two and restore both teams' reviews
 			case GameState::HALFTIME:
@@ -879,7 +880,7 @@ namespace {
 					beginOfficialTimeout();
 				} else if (input.primary) {
 					halftimeClock.reset();
-					periodClock.reset();
+					periodClock.setDuration(settings.periodMinutes * 60000UL);
 					periodZeroWarningSent = false;
 					lineupClock.setDuration(LINEUP_MS);
 					++period;
@@ -1061,6 +1062,10 @@ namespace {
 		}
 	}
 
+	void drawInfinity(int x, int y, int scale, uint16_t color) {
+		drawBitmap(x - 13 * scale / 2, y - 7 * scale / 2, infinity_icon, 13, 7, scale, color);
+	}
+
 	// draw remaining timeouts and review
 	void drawTeamIndicators(int x, int direction, int team) {
 
@@ -1075,11 +1080,16 @@ namespace {
 		const bool holdingReview = pressedTarget == (team == 0 ? HoldTarget::LEFT_REVIEW : HoldTarget::RIGHT_REVIEW);
 
 		// draw all available timeouts, blinking the pending one
-		for (int i = 0; i < teamTimeouts[team]; ++i) {
+		const int remaining = remainingTimeouts(team);
+		const bool unlimited = remaining == UNLIMITED_TIMEOUTS;
+		const int markers = unlimited ? 1 : remaining;
+		for (int i = 0; i < markers; ++i) {
 			// the lowest visible timeout is the one currently being consumed
-			const bool blinkThisTimeout = teamTimeoutSelected && i == teamTimeouts[team] - 1;
+			const bool blinkThisTimeout = teamTimeoutSelected && i == markers - 1;
 			if (holdingTimeout || !blinkThisTimeout || blinkOn) {
-				drawBitmap(iconX, 150 + i * 48, timeout, 9, 9, iconScale, holdingTimeout ? COLOR_MINT : COLOR_DARK);
+				const uint16_t color = holdingTimeout ? COLOR_MINT : COLOR_DARK;
+				drawBitmap(iconX, 150 + i * 48, timeout, 9, 9, iconScale, color);
+				if (unlimited) drawInfinity(x, 191, 2, color);
 			}
 		}
 
@@ -1250,20 +1260,20 @@ namespace {
 
 	// draw the period ring and the current state inner ring
 	void drawRings() {
-		drawRing(226, 234, periodClock.remainingMs(), PERIOD_MS, COLOR_PINK);
+		drawRing(226, 234, periodClock.remainingMs(), periodClock.durationMs(), COLOR_PINK);
 
 		switch (state) {
 			case GameState::LINEUP:
 				drawRing(216, 224, lineupClock.remainingMs(), overtime ? OVERTIME_LINEUP_MS : LINEUP_MS, COLOR_ORANGE);
 			break;
 			case GameState::JAM:
-				drawRing(216, 224, jamClock.remainingMs(), JAM_MS, COLOR_MINT);
+				drawRing(216, 224, jamClock.remainingMs(), jamClock.durationMs(), COLOR_MINT);
 			break;
 			case GameState::TIMEOUT:
 				if (timeoutMode == TimeoutMode::TEAM) {
 					const uint32_t elapsed = timeoutClock.elapsedMs();
-					const uint32_t remaining = elapsed < 60000 ? 60000 - elapsed : 0;
-					drawRing(216, 224, remaining, 60000, COLOR_PURPLE);
+					const uint32_t remaining = elapsed < activeTimeoutMs ? activeTimeoutMs - elapsed : 0;
+					drawRing(216, 224, remaining, activeTimeoutMs, COLOR_PURPLE);
 				}
 			break;
 			case GameState::WAIT:

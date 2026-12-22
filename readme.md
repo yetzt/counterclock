@@ -59,7 +59,7 @@ Holding the left button for 3 seconds will turn the device to sleep. This will r
 * Jam and Period numbers are incremented at the start of the Jam or Period
 * When the Lineup clock has run down, the next Jam will start
 * When the Jam clock has run down, the Jam will end
-* A Team Timeout will end after a 60 seconds and start a new Lineup
+* A Team Timeout ends after the configured duration (default 60 seconds) and starts a new Lineup
 * The Period clock will immediately stop at a Timeout
 * The Period clock will resume if stopped at the start of a Jam
 * The Period clock will resume after an Official Timeout when there are less than 30 seconds on the Period Clock ([WFTDA Officiating Procedures 3.2.2](https://static.wftda.com/officiating/wftda-officiating-procedures.pdf))
@@ -68,7 +68,7 @@ Holding the left button for 3 seconds will turn the device to sleep. This will r
 
 * A jam can not be called off in the first three seconds to prevent immediate call-offs by double pressing the button.
 * A jam can not be started during the first second of the Lineup for the same reason.
-* A Team Timeout ~or Official Review~ can not be ended for 60 seconds.
+* The right button cannot end a Team Timeout early.
 * An Overtime Jam can not be called off manually. It's still possible to call a Timeout during an Overtime Jam.
 
 ### Signals
@@ -79,7 +79,7 @@ Hold the corresponding icons to change the volume or toggle vibration.
 Additionally there are some convenient time warning signals:
 
 * Lineup: Signal at 6 Seconds and every Second until the Jam starts (For 5 Secons warnings)
-* Timeout: Signal after 50 Seconds (For 10 Second Warnings)
+* Timeout: Signal 10 seconds before the configured team timeout limit
 * Jam: Signal at 5 Seconds (For Jam Calloff)
 
 ### Differences to the Officiating Procedures and Scoreboard

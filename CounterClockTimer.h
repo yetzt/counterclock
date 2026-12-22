@@ -91,6 +91,7 @@ class CounterClockTimer {
   bool paused() const { return !running_; }
   bool done() const { return remainingMs_ == 0; }
   bool ticked() const { return ticked_; }
+  uint32_t durationMs() const { return durationMs_; }
   uint32_t remainingMs() const { return remainingMs_; }
   uint32_t elapsedMs() const { return durationMs_ - remainingMs_; }
   uint32_t elapsedSeconds() const { return elapsedMs() / 1000; }
