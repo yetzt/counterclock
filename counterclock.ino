@@ -724,6 +724,18 @@ namespace {
 		reviewTeam = -1;
 	};
 
+	bool applySpeakerVolume() {
+		if (volume == Volume::MUTED) {
+			M5.Speaker.end();
+			return false;
+		}
+		M5.Speaker.setVolume(static_cast<uint8_t>(volume));
+		if (M5.Speaker.begin()) return true;
+		M5.Speaker.end();
+		Serial.println("Could not start speaker");
+		return false;
+	}
+
 	// apply tone and vibration toggles, with feedback flash
 	void updateFeedbackSettings(const Input& input) {
 		if (adjustmentOverlay != AdjustmentOverlay::NONE) return;
@@ -741,14 +753,10 @@ namespace {
 				case Volume::NORMAL: volume = Volume::LOUD; break;
 				case Volume::LOUD:   volume = Volume::MUTED; break;
 			}
-			M5.Speaker.setVolume(static_cast<uint8_t>(volume));
+			const bool speakerReady = applySpeakerVolume();
 			screenFlashColor = volume == Volume::MUTED ? RED : GREEN;
 			screenFlashUntil = millis() + 350;
-			if (volume != Volume::MUTED) {
-				M5.Speaker.tone(1000, 120);
-			} else {
-				M5.Speaker.stop();
-			}
+			if (speakerReady) M5.Speaker.tone(1000, 120);
 		}
 		if (input.toggleBuzz) {
 			buzzEnabled = !buzzEnabled;
@@ -1867,9 +1875,7 @@ void setup() {
 	pm1.setSingleResetDisable(false);
 
 	// give the audio hardware time to stabilize before the splash whistle
-	M5.Speaker.begin();
-	M5.Speaker.setVolume(static_cast<uint8_t>(volume));
-	delay(100);
+	if (applySpeakerVolume()) delay(100);
 
 	// create the full-screen sprite used for flicker-free drawing
 	M5.Display.setRotation(0);
