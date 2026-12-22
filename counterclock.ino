@@ -29,8 +29,12 @@ namespace {
 		int jamSeconds = 120;
 		int timeoutSeconds = 60;
 		int timeoutCount = 3;
+		bool jrda = false;
 	};
-	GameSettings settings;
+	GameSettings settings, draft;
+	bool settingsOpen = false;
+	bool rulesPage = false;
+	bool defaultsStaged = false;
 	uint32_t activeTimeoutMs = settings.timeoutSeconds * 1000UL;
 	constexpr uint32_t LINEUP_MS = 30UL * 1000UL; // 0:30
 	constexpr uint32_t OVERTIME_LINEUP_MS = 60UL * 1000UL; // 1:00
@@ -117,6 +121,8 @@ namespace {
 		bool swipeDown = false;
 		bool cycleVolume = false;
 		bool cycleBrightness = false;
+		bool openSettings = false;
+		bool changePage = false;
 		bool toggleBuzz = false;
 		int teamTimeout = -1;
 		int teamReview = -1;
@@ -175,7 +181,7 @@ namespace {
 
 	// touch gesture tracking and one-shot warning state
 	enum class HoldTarget {
-		NONE, VOLUME, VIBRATION, BRIGHTNESS, LEFT_TIMEOUT, RIGHT_TIMEOUT,
+		NONE, VOLUME, VIBRATION, BRIGHTNESS, SETTINGS, LEFT_TIMEOUT, RIGHT_TIMEOUT,
 		LEFT_REVIEW, RIGHT_REVIEW, PERIOD_CLOCK, GAME_NUMBERS, RTC_TIME
 	};
 	HoldTarget pressedTarget = HoldTarget::NONE;
@@ -333,13 +339,17 @@ namespace {
 			(pendingSelection && timeoutMode == TimeoutMode::REVIEW && reviewTeam == team);
 	}
 
+	bool settingsAvailable() {
+		return state == GameState::WAIT || state == GameState::TIMEOUT || state == GameState::HALFTIME;
+	}
+
 	int remainingTimeouts(int team) {
 		if (settings.timeoutCount == UNLIMITED_TIMEOUTS) return UNLIMITED_TIMEOUTS;
 		return max(0, settings.timeoutCount - spentTimeouts[team]);
 	}
 
 	HoldTarget holdTargetAt(int x, int y) {
-		if (adjustmentOverlay != AdjustmentOverlay::NONE) return HoldTarget::NONE;
+		if (settingsOpen || adjustmentOverlay != AdjustmentOverlay::NONE) return HoldTarget::NONE;
 		const bool inTimeout = state == GameState::TIMEOUT;
 		HoldTarget hit = HoldTarget::NONE;
 		// Prefer the current target within a 10 px margin at shared edges.
@@ -356,14 +366,16 @@ namespace {
 			if (remainingTimeouts(0)) check(HoldTarget::LEFT_TIMEOUT, 0, 134, 116, 282);
 			if (remainingTimeouts(1)) check(HoldTarget::RIGHT_TIMEOUT, 350, 134, 466, 282);
 			if (canSelectReview(0)) check(HoldTarget::LEFT_REVIEW, 0, 283, 116, BRIGHTNESS_TOP - 1);
-			if (canSelectReview(1)) check(HoldTarget::RIGHT_REVIEW, 350, 283, 466, 372);
+			if (canSelectReview(1)) check(HoldTarget::RIGHT_REVIEW, 350, 283, 466, BRIGHTNESS_TOP - 1);
 		}
 		constexpr int r = SETTING_HALF_SIZE;
 		const int bottom = inTimeout ? 133 : TOP_BUTTON_Y + r;
 		check(HoldTarget::VOLUME, VOLUME_X - r, TOP_BUTTON_Y - r, inTimeout ? 124 : VOLUME_X + r, bottom);
 		check(HoldTarget::VIBRATION, inTimeout ? 342 : BUZZ_X - r, TOP_BUTTON_Y - r, BUZZ_X + r, bottom);
-		check(HoldTarget::BRIGHTNESS, BRIGHTNESS_X - r, inTimeout ? BRIGHTNESS_TOP : BRIGHTNESS_Y - r,
-		      BRIGHTNESS_X + r, inTimeout ? 393 : BRIGHTNESS_Y + r);
+		check(HoldTarget::BRIGHTNESS, BRIGHTNESS_X - r, inTimeout ? BRIGHTNESS_TOP : BRIGHTNESS_Y - r, BRIGHTNESS_X + r, inTimeout ? 393 : BRIGHTNESS_Y + r);
+		if (settingsAvailable()) {
+			check(HoldTarget::SETTINGS, BUZZ_X - r, inTimeout ? BRIGHTNESS_TOP : BRIGHTNESS_Y - r, BUZZ_X + r, inTimeout ? 393 : BRIGHTNESS_Y + r);
+		}
 		return hit;
 	}
 
@@ -371,17 +383,18 @@ namespace {
 	constexpr int MENU_CENTER = 233;
 	constexpr int MENU_MINUS_X = 86;
 	constexpr int MENU_PLUS_X = 380;
+	constexpr int MENU_NAV_OFFSET = 99;
 	constexpr int MENU_TITLE_Y = 86;
 	constexpr int MENU_ACTION_OFFSET = 66;
 	constexpr int MENU_ACTION_Y = 378;
 
 	int menuRowY(int row) {
-		return 175 + 110 * row;
+		return settingsOpen ? 150 + 80 * row : 175 + 110 * row;
 	}
 
 	int menuRowAt(int y) {
-		const int count = 2;
-		const int halfHeight = 48;
+		const int count = settingsOpen ? 3 : 2;
+		const int halfHeight = settingsOpen ? 40 : 48;
 		for (int row = 0; row < count; ++row) {
 			const int offset = y - menuRowY(row);
 			if (offset >= -halfHeight && offset < halfHeight) return row;
@@ -455,6 +468,7 @@ namespace {
 					case HoldTarget::VOLUME: input.cycleVolume = true; break;
 					case HoldTarget::VIBRATION: input.toggleBuzz = true; break;
 					case HoldTarget::BRIGHTNESS: input.cycleBrightness = true; break;
+					case HoldTarget::SETTINGS: input.openSettings = true; break;
 					case HoldTarget::LEFT_TIMEOUT: input.teamTimeout = 0; break;
 					case HoldTarget::RIGHT_TIMEOUT: input.teamTimeout = 1; break;
 					case HoldTarget::LEFT_REVIEW: input.teamReview = 0; break;
@@ -469,11 +483,13 @@ namespace {
 		}
 
 		if (touchStarted && pressedTarget == HoldTarget::NONE &&
-				adjustmentOverlay != AdjustmentOverlay::NONE && touch.isPressed() &&
+				(settingsOpen || adjustmentOverlay != AdjustmentOverlay::NONE) && touch.isPressed() &&
 				abs(touch.x - touchStartX) < TAP_MOVE_THRESHOLD &&
 				abs(touch.y - touchStartY) < TAP_MOVE_THRESHOLD) {
 			const uint32_t heldFor = millis() - touchStartAt;
-			const bool onOverlayAdjustButton = menuRowAt(touchStartY) >= 0 && menuDirection(touchStartX) != 0;
+			const int row = menuRowAt(touchStartY);
+			const bool onOverlayAdjustButton = row >= 0 && menuDirection(touchStartX) != 0 &&
+				(!settingsOpen || !rulesPage || row == 0);
 			if (onOverlayAdjustButton && heldFor >= OVERLAY_REPEAT_START_MS &&
 					(overlayRepeatNextAt == 0 || millis() >= overlayRepeatNextAt)) {
 				input.overlayTap = true;
@@ -494,7 +510,9 @@ namespace {
 			const bool isSwipe = abs(dx) > SWIPE_MOVE_THRESHOLD || abs(dy) > SWIPE_MOVE_THRESHOLD;
 
 			// send taps to an open adjustment overlay
-			if (!touchHoldHandled && adjustmentOverlay != AdjustmentOverlay::NONE &&
+			if (settingsOpen && !touchHoldHandled && isSwipe && abs(dx) > abs(dy)) {
+				input.changePage = true;
+			} else if (!touchHoldHandled && (settingsOpen || adjustmentOverlay != AdjustmentOverlay::NONE) &&
 					isTap) {
 				input.overlayTap = true;
 				input.overlayX = touch.x;
@@ -718,6 +736,7 @@ namespace {
 		remainingAtJamEnd = 0;
 		overtime = false;
 		spentTimeouts[0] = spentTimeouts[1] = 0;
+		settingsOpen = false;
 		reviewAvailable[0] = reviewAvailable[1] = true;
 		reviewRetained[0] = reviewRetained[1] = false;
 		clearPendingTimeoutSelection();
@@ -761,6 +780,9 @@ namespace {
 
 	// commit timeout changes and return to lineup or finish the period
 	void resumeFromTimeout() {
+		settingsOpen = false;
+		if (touchStarted) touchHoldHandled = true;
+		pressedTarget = HoldTarget::NONE;
 		finalizeTimeoutChanges();
 		adjustmentOverlay = AdjustmentOverlay::NONE;
 		timeoutClock.reset();
@@ -773,7 +795,48 @@ namespace {
 		}
 	};
 
-	// Run this once per frame, including when an adjustment overlay is open.
+	void updateSettings(const Input& input) {
+		if (input.primary || input.timeout) {
+			settingsOpen = false;
+			return;
+		}
+		const int x = input.overlayX, y = input.overlayY;
+		if (input.changePage || (input.overlayTap && abs(y - MENU_TITLE_Y) <= 30 &&
+				abs(abs(x - MENU_CENTER) - MENU_NAV_OFFSET) <= 40)) {
+			rulesPage = !rulesPage;
+			return;
+		}
+		if (!input.overlayTap) return;
+		const auto action = menuActionAt(x, y, true);
+		if (action != MenuAction::NONE) {
+			if (action == MenuAction::DONE) {
+				settings = draft;
+				if (state == GameState::WAIT) periodClock.setDuration(settings.periodMinutes * 60000UL);
+				if (timeoutMode != TimeoutMode::TEAM) activeTimeoutMs = settings.timeoutSeconds * 1000UL;
+			}
+			settingsOpen = false;
+			return;
+		}
+		const int row = menuRowAt(y);
+		const int direction = menuDirection(x);
+		defaultsStaged = false;
+		if (rulesPage) {
+			if (row == 0) draft.timeoutCount = constrain(draft.timeoutCount + direction, 0, UNLIMITED_TIMEOUTS);
+			if (row == 1 && x >= 100 && x <= 366) draft.jrda = !draft.jrda;
+			if (row == 2 && x >= 100 && x <= 366) {
+				draft = GameSettings{};
+				defaultsStaged = true;
+			}
+		} else if (row == 0) {
+			draft.periodMinutes = constrain(draft.periodMinutes + direction * 5, 5, 60);
+		} else if (row == 1) {
+			draft.jamSeconds = constrain(draft.jamSeconds + direction * 5, 15, 180);
+		} else if (row == 2) {
+			draft.timeoutSeconds = constrain(draft.timeoutSeconds + direction * 5, 15, 180);
+		}
+	}
+
+	// Run this once per frame, including when a settings or clock editor is open.
 	void updateTimeoutClock() {
 		if (state != GameState::TIMEOUT) return;
 		if (timeoutMode == TimeoutMode::TEAM && timeoutClock.elapsedMs() >= activeTimeoutMs) {
@@ -786,6 +849,20 @@ namespace {
 
 	// advance the game state depending on inputs and events
 	void updateState(const Input& input) {
+		if (settingsOpen) {
+			updateSettings(input);
+			updateTimeoutClock();
+			return;
+		}
+		if (settingsAvailable() && adjustmentOverlay == AdjustmentOverlay::NONE &&
+				(input.openSettings || (state == GameState::WAIT && input.timeout))) {
+			draft = settings;
+			rulesPage = false;
+			defaultsStaged = false;
+			settingsOpen = true;
+			updateTimeoutClock();
+			return;
+		}
 
 		// keep timeout limits and warnings active behind an adjustment overlay
 		if (state == GameState::TIMEOUT && (adjustmentOverlay != AdjustmentOverlay::NONE || input.openOverlay != AdjustmentOverlay::NONE)) {
@@ -970,8 +1047,7 @@ namespace {
 		}
 
 		if (charging) {
-			canvas.drawBitmap(x + width + gap, y + (height - boltHeight) / 2,
-			                  charging_bolt, boltWidth, boltHeight, YELLOW);
+			canvas.drawBitmap(x + width + gap, y + (height - boltHeight) / 2, charging_bolt, boltWidth, boltHeight, YELLOW);
 		}
 	};
 
@@ -1001,6 +1077,7 @@ namespace {
 			case HoldTarget::VOLUME: label = "VOLUME"; break;
 			case HoldTarget::VIBRATION: label = "VIBRATION"; break;
 			case HoldTarget::BRIGHTNESS: label = "BRIGHTNESS"; break;
+			case HoldTarget::SETTINGS: label = "SETTINGS"; break;
 			case HoldTarget::LEFT_TIMEOUT: label = "LEFT TIMEOUT"; break;
 			case HoldTarget::RIGHT_TIMEOUT: label = "RIGHT TIMEOUT"; break;
 			case HoldTarget::LEFT_REVIEW: label = "LEFT REVIEW"; break;
@@ -1046,8 +1123,7 @@ namespace {
 		constexpr int toneWidth = 18;
 		constexpr int buzzWidth = 17;
 		constexpr int iconHeight = 16;
-		const auto* toneIcon = volume == Volume::MUTED ? tone_off :
-		                       volume == Volume::NORMAL ? tone_normal : tone_on;
+		const auto* toneIcon = volume == Volume::MUTED ? tone_off : volume == Volume::NORMAL ? tone_normal : tone_on;
 		const uint16_t toneColor = volume == Volume::MUTED ? COLOR_GRAY : COLOR_MINT;
 		const uint16_t buzzColor = buzzEnabled ? COLOR_MINT : COLOR_GRAY;
 
@@ -1055,6 +1131,10 @@ namespace {
 		drawSettingButton(HoldTarget::VIBRATION, BUZZ_X, TOP_BUTTON_Y);
 		drawSettingButton(HoldTarget::BRIGHTNESS, BRIGHTNESS_X, BRIGHTNESS_Y);
 		drawBrightnessIcon();
+		if (settingsAvailable()) {
+			drawSettingButton(HoldTarget::SETTINGS, BUZZ_X, BRIGHTNESS_Y);
+			drawBitmap(BUZZ_X - 16, BRIGHTNESS_Y - 16, wrench, 16, 16, 2, COLOR_MINT);
+		}
 		drawBitmap(VOLUME_X - toneWidth, TOP_BUTTON_Y - iconHeight, toneIcon, toneWidth, iconHeight, iconScale, toneColor);
 		drawBitmap(BUZZ_X - buzzWidth, TOP_BUTTON_Y - iconHeight, buzz_on, buzzWidth, iconHeight, iconScale, buzzColor);
 		if (!buzzEnabled) {
@@ -1156,6 +1236,10 @@ namespace {
 	void drawMenuHeader(const char* section, const char* title) {
 		drawStatusText(section, 44, COLOR_GRAY, 2);
 		drawStatusText(title, MENU_TITLE_Y, WHITE);
+		if (settingsOpen) {
+			drawMenuIcon(MENU_CENTER - MENU_NAV_OFFSET, MENU_TITLE_Y, 54, left, 5);
+			drawMenuIcon(MENU_CENTER + MENU_NAV_OFFSET, MENU_TITLE_Y, 54, right, 5);
+		}
 	}
 
 	void drawMenuRow(int row, const char* label) {
@@ -1284,15 +1368,38 @@ namespace {
 		}
 	};
 
+	void drawSettings() {
+		drawMenuHeader("SETTINGS", rulesPage ? "RULES" : "CLOCKS");
+		if (rulesPage) {
+			if (draft.timeoutCount == UNLIMITED_TIMEOUTS) {
+				drawMenuRow(0, "TEAM TIMEOUTS");
+				drawInfinity(MENU_CENTER, menuRowY(0) + 10, 4, WHITE);
+			} else {
+				drawNumberRow(0, "TEAM TIMEOUTS", draft.timeoutCount, 1);
+			}
+			drawMenuButton(MENU_CENTER, menuRowY(1), 266, draft.jrda ? "JRDA: ON" : "JRDA: OFF", draft.jrda ? COLOR_MINT : WHITE);
+			drawMenuButton(MENU_CENTER, menuRowY(2), 266, defaultsStaged ? "DEFAULTS READY" : "RESET DEFAULTS", defaultsStaged ? COLOR_MINT : COLOR_ORANGE);
+		} else {
+			const char* labels[] = {"PERIOD", "JAM", "TEAM TIMEOUT"};
+			const int seconds[] = {draft.periodMinutes * 60, draft.jamSeconds, draft.timeoutSeconds};
+			for (int row = 0; row < 3; ++row) {
+				drawMenuRow(row, labels[row]);
+				drawClock(seconds[row] * 1000UL, menuRowY(row) + 10, WHITE, 8);
+			}
+		}
+		drawMenuActions(true);
+	}
+
 	// draw current screen frame
 	void drawScreen() {
 
 		// throttle drawing
 		if (pressedTarget == HoldTarget::NONE && millis() - lastDrawAt < 80) return;
 		lastDrawAt = millis();
-		if (adjustmentOverlay != AdjustmentOverlay::NONE) {
+		if (settingsOpen || adjustmentOverlay != AdjustmentOverlay::NONE) {
 			canvas.fillScreen(BLACK);
-			drawAdjustmentOverlay();
+			if (settingsOpen) drawSettings();
+			else drawAdjustmentOverlay();
 			drawRings();
 			drawSleepHoldOverlay();
 			canvas.pushSprite(0, 0);

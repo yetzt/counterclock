@@ -35,7 +35,8 @@ The right button always executes the next logical step in the game
 
 #### Left Button (Yellow)
 
-The left button starts a Timeout during Jam and Lineup
+On the Ready screen, press the left button to open Settings.
+The left button starts a Timeout during Jam and Lineup.
 During a Timeout, the left button switches between Official Timeout, Team Timeout and Official Review modes.
 
 Holding the left button for 3 seconds will turn the device to sleep. This will reset the current game state, but keep the real time clock ticking.
@@ -53,6 +54,26 @@ Holding the left button for 3 seconds will turn the device to sleep. This will r
 * Hold the speaker icon to cycle through normal (one wave), loud (two waves), and mute (crossed-out speaker). The stopwatch starts at normal volume.
 * Hold the vibration icon to toggle vibration independently.
 * Hold the brightness icin (bottom-left) for half a second to cycle through dim, medium, and full brightness. The stopwatch starts at full brightness.
+
+### Game settings
+
+Hold the bottom-right wrench for half a second on the Ready screen, during a timeout, or at halftime. On the Ready screen you can also press the yellow button.
+
+Use the arrows or swipe horizontally to switch between **Clocks** and **Rules**. Tap `−` or `+` to adjust a value, or hold to repeat.
+
+| Setting | Default | Options |
+|---|---|---|
+| Period | 30:00 | 5–60 minutes in 5-minute steps |
+| Jam | 2:00 | 15–180 seconds in 5-second steps |
+| Team timeout | 1:00 | 15–180 seconds in 5-second steps |
+| Timeouts per team | 3 | 0, 1, 2, 3 or unlimited (∞) |
+| JRDA | Off | Placeholder; no gameplay effect yet |
+
+**Done** applies changes. **Cancel** or either physical button discards them. **Reset Defaults** on the Rules page restores all five defaults when you press **Done**. It leaves sound, vibration and brightness unchanged.
+
+Active clocks keep their current duration. New lengths apply to the next period, jam or team timeout. If a team timeout expires while Settings is open, the overlay closes and discards unconfirmed changes.
+
+Each team starts with the selected number of `T` markers. Changing a finite allowance preserves timeouts already used. Zero disables team timeouts. With unlimited timeouts, the `T` and infinity symbol stay available after each use.
 
 ### Automatic Actions
 
@@ -120,8 +141,8 @@ Pass `--port /dev/...` if the serial port is not detected automatically.
 * [x] ~Figure out why Real Time Clock is not preserved~ no rtc battery, implement sleep
 * [x] Sleep mode
 * [x] Make 5 Seconds accessible via Button
-* [ ] Visual Indicator of Touch Targets in Timeout Mode
-* [ ] Improve Settings Overlay Positioning
+* [x] Visual Indicator of Touch Targets ~in Timeout Mode~
+* [x] Improve Settings Overlay Positioning
 * [ ] Write Manual
 * [ ] Make Demonstration Video
 
