@@ -1832,6 +1832,8 @@ void setup() {
 	delay(250);
 
 	auto config = M5.config();
+	config.internal_imu = false; // skip motion sensing while keeping the rtc enabled
+	config.output_power = false; // disable the unused grove 5v output
 	config.internal_spk = true;
 	M5.begin(config);
 	Serial.begin(115200);
