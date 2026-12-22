@@ -41,6 +41,12 @@ During a timeout, the left button cycles through Official Timeout, Team Timeout,
 
 Holding the left button for 3 seconds will turn the device to sleep. This will reset the current game state, but keep the real time clock ticking.
 
+#### Reset game
+
+Hold **yellow and blue together for 3 seconds** to return to Ready from any screen. If pressing one button first, start with yellow: blue acts immediately on its own. The countdown replaces the sleep prompt. Release either button early to cancel, then release both before using the buttons again. Game clocks keep running during the countdown.
+
+Reset clears the current game and discards unsaved edits. Saved settings and the real-time clock are preserved.
+
 ### Touch Controls
 
 * During Lineup, a Button to go to 5 Seconds immediately is available if the Period Clock is stopped. This can also be achieved by downwards swipe on the screen

@@ -64,6 +64,7 @@ namespace {
 	constexpr uint32_t SUDDEN_SCORING_JAM_MS = 60000;
 	constexpr uint32_t SLEEP_HOLD_PROMPT_MS = 1000;
 	constexpr uint32_t SLEEP_HOLD_TRIGGER_MS = 3000;
+	constexpr uint32_t RESET_HOLD_MS = 3000;
 	constexpr int TEAM_LEFT_X = 56;
 	constexpr int TEAM_RIGHT_X = 410;
 	constexpr int FIVE_SECOND_BUTTON_X = 210;
@@ -138,6 +139,7 @@ namespace {
 		bool fiveSecondLineup = false;
 		bool startOvertimeJam = false;
 		bool sleep = false;
+		bool reset = false;
 	};
 
 	// independent clocks used by each game state
@@ -263,6 +265,9 @@ namespace {
 	bool leftButtonStarted = false;
 	bool leftButtonSleepHandled = false;
 	uint32_t leftButtonStartAt = 0;
+	enum class ResetHold { IDLE, COUNTING, WAIT_FOR_RELEASE };
+	ResetHold resetHold = ResetHold::IDLE;
+	uint32_t resetStartedAt = 0;
 
 	// display refresh throttle
 	uint32_t lastDrawAt = 0;
@@ -500,6 +505,30 @@ namespace {
 	// convert physical buttons and touch gestures into one frame of input
 	Input readInput() {
 		Input input;
+
+		// Both buttons take priority over sleep, game actions and touch gestures.
+		const bool yellow = M5.BtnA.isPressed();
+		const bool blue = M5.BtnB.isPressed();
+		if (resetHold == ResetHold::IDLE && yellow && blue) {
+			resetHold = ResetHold::COUNTING;
+			resetStartedAt = millis();
+			leftButtonStarted = false;
+			touchStarted = false;
+			pressedTarget = HoldTarget::NONE;
+		}
+		if (resetHold != ResetHold::IDLE) {
+			if (resetHold == ResetHold::COUNTING) {
+				if (!yellow || !blue) {
+					resetHold = ResetHold::WAIT_FOR_RELEASE;
+				} else if (millis() - resetStartedAt >= RESET_HOLD_MS) {
+					input.reset = true;
+					resetHold = ResetHold::WAIT_FOR_RELEASE;
+				}
+			}
+			// Consume both releases even if the countdown was cancelled.
+			if (!yellow && !blue) resetHold = ResetHold::IDLE;
+			return input;
+		}
 
 		// yellow button: short press timeout, long press sleep
 		if (M5.BtnA.wasPressed()) {
@@ -1417,12 +1446,22 @@ namespace {
 			millis() - leftButtonStartAt >= SLEEP_HOLD_PROMPT_MS;
 	}
 
-	void drawSleepHoldOverlay() {
-		if (!sleepHoldPromptVisible()) return;
+	void drawButtonHoldOverlay() {
+		const bool resetting = resetHold == ResetHold::COUNTING;
+		if (!resetting && !sleepHoldPromptVisible()) return;
 
 		canvas.fillRoundRect(42, 186, 382, 94, 18, BLACK);
 		canvas.drawRoundRect(42, 186, 382, 94, 18, COLOR_ORANGE);
-		drawStatusText("hold button for sleep", 233, COLOR_ORANGE, 2);
+		if (resetting) {
+			const uint32_t elapsed = millis() - resetStartedAt;
+			const unsigned seconds = elapsed < RESET_HOLD_MS ? (RESET_HOLD_MS - elapsed + 999) / 1000 : 0;
+			char text[24];
+			snprintf(text, sizeof(text), "RESET GAME IN %u", seconds);
+			drawStatusText(text, 216, COLOR_ORANGE, 2);
+			drawStatusText("RELEASE TO CANCEL", 250, WHITE, 2);
+		} else {
+			drawStatusText("hold button for sleep", 233, COLOR_ORANGE, 2);
+		}
 	};
 
 	void drawSuddenScoringButton() {
@@ -1540,13 +1579,13 @@ namespace {
 			if (settingsOpen) drawSettings();
 			else drawAdjustmentOverlay();
 			drawRings();
-			drawSleepHoldOverlay();
+			drawButtonHoldOverlay();
 			canvas.pushSprite(0, 0);
 			return;
 		}
 
 		// replace the regular ui with feedback flash
-		if (millis() < screenFlashUntil) {
+		if (resetHold != ResetHold::COUNTING && millis() < screenFlashUntil) {
 			canvas.fillScreen(screenFlashColor);
 			canvas.pushSprite(0, 0);
 			return;
@@ -1612,7 +1651,7 @@ namespace {
 		drawOvertimeButton();
 		drawSuddenScoringButton();
 
-		drawSleepHoldOverlay();
+		drawButtonHoldOverlay();
 
 		// push to canvas
 		canvas.pushSprite(0, 0);
@@ -1692,6 +1731,14 @@ void loop() {
 
 	// get inputs
 	const Input input = readInput();
+	if (input.reset) {
+		resetGame();
+		screenFlashUntil = 0;
+		queuedFeedbackSignal = queuedFeedbackSignal2 = FeedbackSignal::NONE;
+		startFeedback(FeedbackSignal::NONE);
+		M5.Speaker.stop();
+		M5.Power.setVibration(0);
+	}
 	if (input.sleep) {
 		drawScreen();
 		enterL1Sleep();
