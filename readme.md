@@ -170,7 +170,7 @@ The Ready screen shows the firmware version. `fla.sh` injects the current git re
 * [x] Visual Indicator of Touch Targets ~in Timeout Mode~
 * [x] Improve Settings Overlay Positioning
 * [x] JRDA mode with Sudden Scoring and Jam Resume after Injury Calloffs
-* [ ] Touch Calibration
+* [x] Touch Calibration
 * [ ] Website Docs with Webflash
 * [ ] Wifi connection, CRG Sync
 * [ ] Write Manual
