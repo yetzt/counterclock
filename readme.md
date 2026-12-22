@@ -69,7 +69,7 @@ Use the arrows or swipe horizontally to switch between **Clocks** and **Rules**.
 | Jam | 2:00 | 15–180 seconds in 5-second steps |
 | Team timeout | 1:00 | 15–180 seconds in 5-second steps |
 | Timeouts per team | 3 | 0, 1, 2, 3 or unlimited (∞) |
-| JRDA | Off | Placeholder; no gameplay effect yet |
+| JRDA | Off | Enables Sudden Scoring controls |
 
 **Done** applies and saves changes. **Cancel** or either physical button discards them. **Reset Defaults** on the Rules page restores all five defaults when you press **Done**. It leaves sound, vibration and brightness unchanged.
 
@@ -78,6 +78,12 @@ Game settings and device preferences survive sleep, power-off and battery deplet
 Active clocks keep their current duration. New lengths apply to the next period, jam or team timeout. If a team timeout expires while Settings is open, the overlay closes and discards unconfirmed changes.
 
 Each team starts with the selected number of `T` markers. Changing a finite allowance preserves timeouts already used. Zero disables team timeouts. With unlimited timeouts, the `T` and infinity symbol stay available after each use.
+
+### JRDA mode
+
+Enable **JRDA** under **Settings → Rules** and press **Done**. The watch remembers this preference. Sudden Scoring belongs to the current game only.
+
+**Sudden Scoring:** At halftime, hold **SUDDEN SCORING** for two seconds to switch it on or off. A green button with a checkmark means on; an orange outline with an X means off. Release and hold again to change your choice before starting the next period. The orange `SS` header indicates 60-second regular jams. The five-second lineup shortcut stays available as usual. Overtime uses the configured jam duration.
 
 ### Automatic Actions
 
@@ -147,6 +153,7 @@ Pass `--port /dev/...` if the serial port is not detected automatically.
 * [x] Make 5 Seconds accessible via Button
 * [x] Visual Indicator of Touch Targets ~in Timeout Mode~
 * [x] Improve Settings Overlay Positioning
+* [x] JRDA mode with Sudden Scoring
 * [ ] Write Manual
 * [ ] Make Demonstration Video
 

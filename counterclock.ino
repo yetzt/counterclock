@@ -60,6 +60,8 @@ namespace {
 	constexpr int BRIGHTNESS_TOP = 334;
 	constexpr int SETTING_HALF_SIZE = 64;
 	constexpr uint32_t HOLD_MS = 500;
+	constexpr uint32_t SUDDEN_SCORING_HOLD_MS = 2000;
+	constexpr uint32_t SUDDEN_SCORING_JAM_MS = 60000;
 	constexpr uint32_t SLEEP_HOLD_PROMPT_MS = 1000;
 	constexpr uint32_t SLEEP_HOLD_TRIGGER_MS = 3000;
 	constexpr int TEAM_LEFT_X = 56;
@@ -123,6 +125,7 @@ namespace {
 		bool cycleVolume = false;
 		bool cycleBrightness = false;
 		bool openSettings = false;
+		bool toggleSuddenScoring = false;
 		bool changePage = false;
 		bool toggleBuzz = false;
 		int teamTimeout = -1;
@@ -156,6 +159,7 @@ namespace {
 	int jam = 0;
 	uint32_t remainingAtJamEnd = 0;
 	bool overtime = false;
+	bool suddenScoring = false;
 
 	// team timeout and review availability, including pending ones
 	int spentTimeouts[2] = {0, 0};
@@ -239,7 +243,7 @@ namespace {
 	// touch gesture tracking and one-shot warning state
 	enum class HoldTarget {
 		NONE, VOLUME, VIBRATION, BRIGHTNESS, SETTINGS, LEFT_TIMEOUT, RIGHT_TIMEOUT,
-		LEFT_REVIEW, RIGHT_REVIEW, PERIOD_CLOCK, GAME_NUMBERS, RTC_TIME
+		LEFT_REVIEW, RIGHT_REVIEW, PERIOD_CLOCK, GAME_NUMBERS, RTC_TIME, SUDDEN_SCORING
 	};
 	HoldTarget pressedTarget = HoldTarget::NONE;
 	uint32_t holdStartedAt = 0;
@@ -400,6 +404,15 @@ namespace {
 		return state == GameState::WAIT || state == GameState::TIMEOUT || state == GameState::HALFTIME;
 	}
 
+	bool canToggleSuddenScoring() {
+		// Allow an active choice to be undone even if JRDA was just switched off.
+		return state == GameState::HALFTIME && (settings.jrda || suddenScoring);
+	}
+
+	uint32_t holdDurationMs() {
+		return pressedTarget == HoldTarget::SUDDEN_SCORING ? SUDDEN_SCORING_HOLD_MS : HOLD_MS;
+	}
+
 	int remainingTimeouts(int team) {
 		if (settings.timeoutCount == UNLIMITED_TIMEOUTS) return UNLIMITED_TIMEOUTS;
 		return max(0, settings.timeoutCount - spentTimeouts[team]);
@@ -433,6 +446,7 @@ namespace {
 		if (settingsAvailable()) {
 			check(HoldTarget::SETTINGS, BUZZ_X - r, inTimeout ? BRIGHTNESS_TOP : BRIGHTNESS_Y - r, BUZZ_X + r, inTimeout ? 393 : BRIGHTNESS_Y + r);
 		}
+		if (canToggleSuddenScoring()) check(HoldTarget::SUDDEN_SCORING, 159, 318, 307, 395);
 		return hit;
 	}
 
@@ -520,12 +534,13 @@ namespace {
 				pressedTarget = target;
 				holdStartedAt = millis();
 			}
-			if (target != HoldTarget::NONE && millis() - holdStartedAt >= HOLD_MS) {
+			if (target != HoldTarget::NONE && millis() - holdStartedAt >= holdDurationMs()) {
 				switch (target) {
 					case HoldTarget::VOLUME: input.cycleVolume = true; break;
 					case HoldTarget::VIBRATION: input.toggleBuzz = true; break;
 					case HoldTarget::BRIGHTNESS: input.cycleBrightness = true; break;
 					case HoldTarget::SETTINGS: input.openSettings = true; break;
+					case HoldTarget::SUDDEN_SCORING: input.toggleSuddenScoring = true; break;
 					case HoldTarget::LEFT_TIMEOUT: input.teamTimeout = 0; break;
 					case HoldTarget::RIGHT_TIMEOUT: input.teamTimeout = 1; break;
 					case HoldTarget::LEFT_REVIEW: input.teamReview = 0; break;
@@ -793,6 +808,7 @@ namespace {
 		jam = 0;
 		remainingAtJamEnd = 0;
 		overtime = false;
+		suddenScoring = false;
 		spentTimeouts[0] = spentTimeouts[1] = 0;
 		settingsOpen = false;
 		reviewAvailable[0] = reviewAvailable[1] = true;
@@ -963,7 +979,7 @@ namespace {
 
 				if (state == GameState::LINEUP && lineupClock.done()) {
 					state = GameState::JAM;
-					jamClock.setDuration(settings.jamSeconds * 1000UL);
+					jamClock.setDuration(suddenScoring && !overtime ? SUDDEN_SCORING_JAM_MS : settings.jamSeconds * 1000UL);
 					jamClock.start();
 					periodClock.start();
 					++jam;
@@ -1012,6 +1028,7 @@ namespace {
 
 			// start period two and restore both teams' reviews
 			case GameState::HALFTIME:
+				if (input.toggleSuddenScoring && canToggleSuddenScoring()) suddenScoring = !suddenScoring;
 				if (input.timeout) {
 					beginOfficialTimeout();
 				} else if (input.primary) {
@@ -1137,6 +1154,10 @@ namespace {
 			case HoldTarget::VIBRATION: label = "VIBRATION"; break;
 			case HoldTarget::BRIGHTNESS: label = "BRIGHTNESS"; break;
 			case HoldTarget::SETTINGS: label = "SETTINGS"; break;
+			case HoldTarget::SUDDEN_SCORING:
+				if (touchHoldHandled) label = suddenScoring ? "SCORING ON" : "SCORING OFF";
+				else label = suddenScoring ? "HOLD TO DISABLE" : "HOLD TO ENABLE";
+				break;
 			case HoldTarget::LEFT_TIMEOUT: label = "LEFT TIMEOUT"; break;
 			case HoldTarget::RIGHT_TIMEOUT: label = "RIGHT TIMEOUT"; break;
 			case HoldTarget::LEFT_REVIEW: label = "LEFT REVIEW"; break;
@@ -1150,7 +1171,8 @@ namespace {
 		constexpr int width = 100;
 		const int x = (canvas.width() - width) / 2;
 		const uint32_t elapsed = millis() - holdStartedAt;
-		const int progress = elapsed >= HOLD_MS ? width : width * elapsed / HOLD_MS;
+		const uint32_t duration = holdDurationMs();
+		const int progress = elapsed >= duration ? width : width * elapsed / duration;
 		canvas.fillRect(x, 46, width, 4, COLOR_DARK);
 		if (progress) canvas.fillRect(x, 46, progress, 4, COLOR_MINT);
 	}
@@ -1358,6 +1380,19 @@ namespace {
 		drawStatusText("hold button for sleep", 233, COLOR_ORANGE, 2);
 	};
 
+	void drawSuddenScoringButton() {
+		if (!canToggleSuddenScoring()) return;
+		const bool holding = pressedTarget == HoldTarget::SUDDEN_SCORING && !touchHoldHandled;
+		const int x = canvas.width() / 2 - 70;
+		const uint16_t accent = suddenScoring ? GREEN : COLOR_ORANGE;
+		canvas.fillRoundRect(x, 325, 140, 62, 14, suddenScoring ? GREEN : (holding ? COLOR_DARK : BLACK));
+		canvas.drawRoundRect(x, 325, 140, 62, 14, holding ? WHITE : accent);
+		const uint16_t color = suddenScoring ? BLACK : COLOR_ORANGE;
+		drawBitmap(x + 12, 337, suddenScoring ? check : cross, 16, 16, 1, color);
+		drawStatusText("SCORING", 367, color);
+		canvas.drawString("SUDDEN", x + 81, 345);
+	}
+
 	// draw 5 second button when period clock is halted during lineup
 	void drawFiveSecondButton() {
 		if (state != GameState::LINEUP || adjustmentOverlay != AdjustmentOverlay::NONE) return;
@@ -1481,8 +1516,10 @@ namespace {
 
 		// draw the period and jam number
 		char top[20];
-		snprintf(top, sizeof(top), "P%d  JAM %02d", period, jam);
-		drawCounterClockText(top, 72, pressedTarget == HoldTarget::GAME_NUMBERS ? COLOR_MINT : COLOR_GRAY, 5);
+		const bool showSS = suddenScoring && !overtime && state != GameState::HALFTIME;
+		snprintf(top, sizeof(top), "P%d  JAM %02d%s", period, jam, showSS ? "  SS" : "");
+		const uint16_t headerColor = showSS ? COLOR_ORANGE : COLOR_GRAY;
+		drawCounterClockText(top, 72, pressedTarget == HoldTarget::GAME_NUMBERS ? COLOR_MINT : headerColor, 5);
 
 		// draw the period clock
 		drawClock(periodClock.remainingMs(), 128, pressedTarget == HoldTarget::PERIOD_CLOCK ? COLOR_MINT : COLOR_GRAY, 8);
@@ -1520,6 +1557,7 @@ namespace {
 		// 5s (when clock halted) and otj button (end of game)
 		drawFiveSecondButton();
 		drawOvertimeButton();
+		drawSuddenScoringButton();
 
 		drawSleepHoldOverlay();
 
