@@ -99,6 +99,7 @@ namespace {
 	constexpr uint32_t SLEEP_HOLD_PROMPT_MS = 1000;
 	constexpr uint32_t SLEEP_HOLD_TRIGGER_MS = 3000;
 	constexpr uint32_t RESET_HOLD_MS = 3000;
+	constexpr uint32_t LINEUP_SAFETY_MS = 1000;
 	constexpr int TEAM_LEFT_X = 56;
 	constexpr int TEAM_RIGHT_X = 410;
 	constexpr int FIVE_SECOND_BUTTON_X = 210;
@@ -1197,11 +1198,13 @@ namespace {
 			// accept lineup shortcuts, warnings, and the transition into a jam
 			case GameState::LINEUP: {
 				const bool fiveSecondShortcutAvailable = periodClock.paused() || jam == 0 || periodClock.remainingMs() < LINEUP_MS;
+				// safety lock: ignore the start button during the first second of lineup
+				const bool lineupSafetyActive = millis() - lineupStartedAt < LINEUP_SAFETY_MS;
 				if (input.timeout) {
 					beginOfficialTimeout();
 				} else if ((input.swipeDown || input.previous || input.fiveSecondLineup) && lineupClock.remainingMs() > 5000 && fiveSecondShortcutAvailable) {
 					lineupClock.setRemaining(5000);
-				} else if (input.primary) {
+				} else if (input.primary && !lineupSafetyActive) {
 					if (lineupClock.remainingMs() > 5000 && fiveSecondShortcutAvailable) {
 						lineupClock.setRemaining(5000);
 					} else {
