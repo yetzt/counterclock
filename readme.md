@@ -67,9 +67,18 @@ The watch saves volume, vibration and brightness automatically and restores them
 
 Hold the bottom-right wrench for half a second on the Ready screen, during a timeout, or at halftime. On the Ready screen you can also press the yellow button.
 
-Use the arrows or swipe horizontally to switch between **Clocks**, **Rules** and **Touch**. Tap `−` or `+` to adjust a value, or hold to repeat.
+Settings opens on **Presets**. Use the arrows or swipe horizontally to switch between **Presets**, **Clocks**, **Rules** and **Touch**.
 
-| Setting | Default | Options |
+| Preset | Game rules |
+|---|---|
+| WFTDA (default) | Two 30-minute periods, 2-minute jams, three 1-minute team timeouts per team, and official reviews. |
+| JRDA | Same clock lengths and timeout allowance as WFTDA, with Sudden Scoring and Injury Timeout enabled. |
+| Sevens | One 21-minute period and 2-minute jams. No team timeouts or official reviews; every timeout is an Official Timeout. |
+| Custom | Your saved clock lengths, period count, team timeout allowance, and JRDA setting. |
+
+Tap `−` or `+` to adjust a value, or hold to repeat. Editing any value on **Clocks** or **Rules** switches to **Custom**. The edit starts from the value shown and restores your other Custom values. Selecting a named preset leaves your Custom settings intact.
+
+| Custom setting | Default | Options |
 |---|---|---|
 | Period | 30:00 | 5–60 minutes in 1-minute steps |
 | Jam | 2:00 | 15–180 seconds in 5-second steps |
@@ -78,11 +87,11 @@ Use the arrows or swipe horizontally to switch between **Clocks**, **Rules** and
 | Timeouts per team | 3 | 0, 1, 2, 3 or unlimited (∞) |
 | JRDA | Off | Enables Sudden Scoring and Injury Timeout controls |
 
-**Done** applies and saves game changes. **Cancel** or either physical button discards them from the main settings pages. **Reset Defaults** on the Rules page restores the game defaults when you press **Done**. It leaves sound, vibration and brightness unchanged.
+**Done** applies and saves the selected preset and your Custom values. **Cancel** or either physical button discards changes from the main settings pages.
 
 Game settings and device preferences survive sleep, power-off and battery depletion. The current game still resets. Erasing flash also clears saved settings.
 
-Active clocks keep their current duration. New lengths apply to the next period, jam or team timeout. If a team timeout expires while Settings is open, the overlay closes and discards unconfirmed changes.
+Active clocks keep their current duration. New lengths apply to the next period, jam or team timeout. If a team timeout expires while Settings is open, the overlay closes and discards unconfirmed changes. Applying **Sevens** during a team timeout or review converts the current stoppage to an Official Timeout without charging either team.
 
 Set **Periods** to 1 on the Rules page to go straight to **End of Game** after the first period.
 
@@ -90,9 +99,9 @@ Each team starts with the selected number of `T` markers. Changing a finite allo
 
 On the **Touch** page, select **Calibrate Touch** and tap the center of each highlighted target. On the preview screen, touch the display to check that the dot follows your finger. Press blue to save or yellow to cancel. Calibration saves separately from game settings and survives power cycles. **Reset Calibration** restores the default mapping after you confirm with blue.
 
-### JRDA mode
+### JRDA Preset
 
-Enable **JRDA** under **Settings → Rules** and press **Done**. The watch remembers this preference. Sudden Scoring and interrupted jams belong to the current game only.
+Select **JRDA** under **Settings → Presets**, or turn **JRDA** on under **Settings → Rules** to use it with Custom values. Press **Done** to apply. Sudden Scoring and interrupted jams belong to the current game only.
 
 **Sudden Scoring:** At halftime, hold **SUDDEN SCORING** for two seconds to switch it on or off. A green button with a checkmark means on; an orange outline with an X means off. Release and hold again to change your choice before starting the next period. The orange `SS` header indicates 60-second regular jams. The five-second lineup shortcut stays available as usual. Overtime uses the configured jam duration.
 
@@ -101,6 +110,12 @@ Enable **JRDA** under **Settings → Rules** and press **Done**. The watch remem
 Cycle through the timeout modes with yellow until **INJURY TIMEOUT** appears. Check the `RESUME` time, then press blue to begin a fresh 30-second lineup. The period clock behaves as it does after an official timeout. The same jam resumes with its remaining time, even if the period clock has reached zero. No team timeout is charged.
 
 For example, stopping jam 7 with 43 seconds left and selecting Injury resumes jam 7 at `00:43`. This works during Sudden Scoring too. Injury is unavailable during overtime. The watch allows repeated injury resumptions in one jam for simplicity; officials must decide when the rules require a new jam.
+
+### Sevens Preset
+
+Select **Sevens** under **Settings → Presets** and press **Done** to apply.
+
+Under this preset there is only one Persiod od 21 minutes, and Team Timeouts and Official Reviews are disabled.
 
 ### Automatic Actions
 
@@ -174,7 +189,9 @@ The Ready screen shows the firmware version. `fla.sh` injects the current git re
 * [x] Improve Settings Overlay Positioning
 * [x] JRDA mode with Sudden Scoring and Jam Resume after Injury Calloffs
 * [x] Touch Calibration
-* [ ] Sevens Mode
+* [x] Presets
+* [x] Sevens Preset
+* [ ] Short Track Preset (2 Peroids, 10 Jams)
 * [ ] Website Docs with Webflash
 * [ ] Wifi connection, CRG Sync
 * [ ] Write Manual

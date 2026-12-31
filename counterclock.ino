@@ -58,10 +58,25 @@ namespace {
 		int periodCount = MAX_PERIODS;
 		bool operator==(const GameSettings&) const = default;
 	};
-	GameSettings settings, draft;
+	enum class Preset : uint8_t { WFTDA, JRDA, SEVENS, CUSTOM };
+	constexpr const char* PRESET_LABELS[] = {"WFTDA", "JRDA", "SEVENS", "CUSTOM"};
+	constexpr int PRESET_COUNT = sizeof(PRESET_LABELS) / sizeof(PRESET_LABELS[0]);
+	Preset preset = Preset::WFTDA, draftPreset = Preset::WFTDA;
+	GameSettings settings, customSettings, draftCustomSettings;
+
+	GameSettings settingsForPreset(Preset choice, const GameSettings& custom) {
+		switch (choice) {
+			case Preset::WFTDA: return {};
+			case Preset::JRDA: return {.jrda = true};
+			case Preset::SEVENS: return {.periodMinutes = 21, .timeoutCount = 0, .periodCount = 1};
+			case Preset::CUSTOM: return custom;
+		}
+		return {};
+	}
+
 	bool settingsOpen = false;
-	enum class SettingsPage { CLOCKS, RULES, TOUCH, COUNT };
-	SettingsPage settingsPage = SettingsPage::CLOCKS;
+	enum class SettingsPage { PRESETS, CLOCKS, RULES, TOUCH, COUNT };
+	SettingsPage settingsPage = SettingsPage::PRESETS;
 	enum class TouchSetup { MENU, CAPTURE, PREVIEW, RESET };
 	TouchSetup touchSetup = TouchSetup::MENU;
 	constexpr TouchPosition TOUCH_TARGETS[4] = {{137, 147}, {329, 147}, {329, 317}, {137, 317}};
@@ -71,7 +86,6 @@ namespace {
 	TouchPosition previewDot{-1, -1};
 	TouchCalibration touchDraft;
 	const char* touchNotice = "";
-	bool defaultsStaged = false;
 	uint32_t activeTimeoutMs = settings.timeoutSeconds * 1000UL;
 	constexpr uint32_t LINEUP_MS = 30UL * 1000UL; // 0:30
 	constexpr uint32_t OVERTIME_LINEUP_MS = 60UL * 1000UL; // 1:00
@@ -222,28 +236,32 @@ namespace {
 
 	// store one versioned NVS record so a confirmed edit is committed as a unit
 	// only configuration belongs here, never the draft or current game state
-	constexpr char SETTINGS_KEY[] = "config_v2";
-	constexpr char LEGACY_SETTINGS_KEY[] = "config_v1";
+	constexpr char SETTINGS_KEY[] = "config_v3";
+	constexpr char SETTINGS_V2_KEY[] = "config_v2";
+	constexpr char SETTINGS_V1_KEY[] = "config_v1";
 	struct SavedSettings {
 		uint8_t periodMinutes, jamSeconds, timeoutSeconds, timeoutCount, jrda;
 		Volume volume;
 		Brightness brightness;
 		uint8_t buzz;
 		uint8_t periodCount = MAX_PERIODS;
+		Preset preset = Preset::WFTDA;
 
 		bool valid() const {
 			return periodMinutes >= 5 && periodMinutes <= 60 &&
 				jamSeconds >= 15 && jamSeconds <= 180 && jamSeconds % 5 == 0 &&
 				timeoutSeconds >= 15 && timeoutSeconds <= 180 && timeoutSeconds % 5 == 0 &&
 				timeoutCount <= UNLIMITED_TIMEOUTS && jrda <= 1 && buzz <= 1 &&
-				periodCount >= 1 && periodCount <= MAX_PERIODS &&
+				periodCount >= 1 && periodCount <= MAX_PERIODS && preset <= Preset::CUSTOM &&
 				(volume == Volume::MUTED || volume == Volume::NORMAL || volume == Volume::LOUD) &&
 				(brightness == Brightness::DIM || brightness == Brightness::MEDIUM || brightness == Brightness::FULL);
 		}
 	};
-	// v1 records end just before periodCount; loading one keeps the two-period default
-	constexpr size_t LEGACY_SETTINGS_SIZE = offsetof(SavedSettings, periodCount);
-	static_assert(LEGACY_SETTINGS_SIZE == 8 && sizeof(SavedSettings) == 9, "Unexpected settings layout");
+	// Older records use the same prefix; absent fields keep their defaults.
+	constexpr size_t SETTINGS_V1_SIZE = offsetof(SavedSettings, periodCount);
+	constexpr size_t SETTINGS_V2_SIZE = offsetof(SavedSettings, preset);
+	static_assert(SETTINGS_V1_SIZE == 8 && SETTINGS_V2_SIZE == 9 && sizeof(SavedSettings) == 10,
+		"Unexpected settings layout");
 	Preferences preferences;
 	SavedSettings lastSaved{};
 	bool preferencesReady = false;
@@ -277,18 +295,30 @@ namespace {
 			Serial.println("Settings storage unavailable; using defaults");
 			return;
 		}
-		const bool legacy = !preferences.isKey(SETTINGS_KEY);
-		const char* key = legacy ? LEGACY_SETTINGS_KEY : SETTINGS_KEY;
+		const char* key = SETTINGS_KEY;
+		size_t size = sizeof(SavedSettings);
+		if (!preferences.isKey(key)) {
+			key = SETTINGS_V2_KEY;
+			size = SETTINGS_V2_SIZE;
+			if (!preferences.isKey(key)) {
+				key = SETTINGS_V1_KEY;
+				size = SETTINGS_V1_SIZE;
+			}
+		}
 		if (!preferences.isKey(key)) return;
-		const size_t size = legacy ? LEGACY_SETTINGS_SIZE : sizeof(SavedSettings);
 		SavedSettings saved{};
 		if (preferences.getBytes(key, &saved, size) != size || !saved.valid()) {
 			Serial.println("Invalid saved settings; using defaults");
 			return;
 		}
-		lastSaved = saved;
-		settings = {saved.periodMinutes, saved.jamSeconds, saved.timeoutSeconds, saved.timeoutCount,
+		customSettings = {saved.periodMinutes, saved.jamSeconds, saved.timeoutSeconds, saved.timeoutCount,
 			saved.jrda != 0, saved.periodCount};
+		if (size != sizeof(saved) && customSettings != GameSettings{}) {
+			saved.preset = customSettings == settingsForPreset(Preset::JRDA, customSettings) ? Preset::JRDA : Preset::CUSTOM;
+		}
+		lastSaved = saved;
+		preset = saved.preset;
+		settings = settingsForPreset(preset, customSettings);
 		volume = saved.volume;
 		brightness = saved.brightness;
 		buzzEnabled = saved.buzz != 0;
@@ -296,9 +326,9 @@ namespace {
 
 	void saveSettings() {
 		const SavedSettings saved{
-			static_cast<uint8_t>(settings.periodMinutes), static_cast<uint8_t>(settings.jamSeconds),
-			static_cast<uint8_t>(settings.timeoutSeconds), static_cast<uint8_t>(settings.timeoutCount),
-			settings.jrda, volume, brightness, buzzEnabled, static_cast<uint8_t>(settings.periodCount)
+			static_cast<uint8_t>(customSettings.periodMinutes), static_cast<uint8_t>(customSettings.jamSeconds),
+			static_cast<uint8_t>(customSettings.timeoutSeconds), static_cast<uint8_t>(customSettings.timeoutCount),
+			customSettings.jrda, volume, brightness, buzzEnabled, static_cast<uint8_t>(customSettings.periodCount), preset
 		};
 		if (memcmp(&saved, &lastSaved, sizeof(saved)) == 0) return;
 		if (!preferencesReady || preferences.putBytes(SETTINGS_KEY, &saved, sizeof(saved)) != sizeof(saved)) {
@@ -516,8 +546,8 @@ namespace {
 	};
 
 	bool canSelectReview(int team) {
-		return reviewAvailable[team] ||
-			(pendingSelection && timeoutMode == TimeoutMode::REVIEW && reviewTeam == team);
+		return preset != Preset::SEVENS && (reviewAvailable[team] ||
+			(pendingSelection && timeoutMode == TimeoutMode::REVIEW && reviewTeam == team));
 	}
 
 	bool settingsAvailable() {
@@ -529,8 +559,7 @@ namespace {
 	}
 
 	bool canToggleSuddenScoring() {
-		// allow an active choice to be undone even if JRDA was just switched off
-		return state == GameState::HALFTIME && (settings.jrda || suddenScoring);
+		return state == GameState::HALFTIME && settings.jrda;
 	}
 
 	uint32_t holdDurationMs() {
@@ -582,19 +611,17 @@ namespace {
 	constexpr int MENU_TITLE_Y = 86;
 	constexpr int MENU_ACTION_OFFSET = 66;
 	constexpr int MENU_ACTION_Y = 378;
+	constexpr int PRESET_BUTTON_WIDTH = 240;
 
 	int menuRowY(int row) {
-		if (settingsOpen && settingsPage == SettingsPage::RULES) {
-			constexpr int rulesRows[] = {143, 216, 273, 324};
-			return rulesRows[row];
-		}
+		if (settingsOpen && settingsPage == SettingsPage::PRESETS) return 144 + 60 * row;
 		return settingsOpen ? 150 + 80 * row : 175 + 110 * row;
 	}
 
 	int menuRowAt(int y) {
-		const bool rulesPage = settingsOpen && settingsPage == SettingsPage::RULES;
-		const int count = rulesPage ? 4 : (settingsOpen ? 3 : 2);
-		const int halfHeight = rulesPage ? 25 : (settingsOpen ? 40 : 48);
+		const bool presetsPage = settingsOpen && settingsPage == SettingsPage::PRESETS;
+		const int count = presetsPage ? PRESET_COUNT : (settingsOpen ? 3 : 2);
+		const int halfHeight = presetsPage ? 25 : (settingsOpen ? 40 : 48);
 		for (int row = 0; row < count; ++row) {
 			const int offset = y - menuRowY(row);
 			if (offset >= -halfHeight && offset < halfHeight) return row;
@@ -847,7 +874,7 @@ namespace {
 	void beginOrToggleReview(int team) {
 		if (state != GameState::TIMEOUT) return;
 		const bool sameActiveReview = pendingSelection && timeoutMode == TimeoutMode::REVIEW && reviewTeam == team;
-		if (!sameActiveReview && !reviewAvailable[team]) {
+		if (!canSelectReview(team)) {
 			screenFlashColor = RED;
 			screenFlashUntil = millis() + 350;
 			return;
@@ -1125,9 +1152,20 @@ namespace {
 		const auto action = menuActionAt(x, y, true);
 		if (action != MenuAction::NONE) {
 			if (action == MenuAction::DONE) {
-				settings = draft;
+				preset = draftPreset;
+				customSettings = draftCustomSettings;
+				settings = settingsForPreset(preset, customSettings);
 				saveSettings();
-				if (!settings.jrda && timeoutMode == TimeoutMode::INJURY) timeoutMode = TimeoutMode::OFFICIAL;
+				if (!settings.jrda) {
+					suddenScoring = false;
+					resumeJam = false;
+					interruptedJamMs = 0;
+					if (timeoutMode == TimeoutMode::INJURY) timeoutMode = TimeoutMode::OFFICIAL;
+				}
+				if (preset == Preset::SEVENS && timeoutMode != TimeoutMode::OFFICIAL) {
+					clearPendingTimeoutSelection();
+					timeoutMode = TimeoutMode::OFFICIAL;
+				}
 				if (state == GameState::WAIT) periodClock.setDuration(settings.periodMinutes * 60000UL);
 				if (timeoutMode != TimeoutMode::TEAM) activeTimeoutMs = settings.timeoutSeconds * 1000UL;
 				if (state == GameState::HALFTIME && period >= settings.periodCount) {
@@ -1152,22 +1190,27 @@ namespace {
 			return;
 		}
 		const int row = menuRowAt(y);
+		if (row < 0) return;
+		if (settingsPage == SettingsPage::PRESETS) {
+			if (abs(x - MENU_CENTER) <= PRESET_BUTTON_WIDTH / 2) draftPreset = static_cast<Preset>(row);
+			return;
+		}
+
 		const int direction = menuDirection(x);
-		defaultsStaged = false;
+		const GameSettings shown = settingsForPreset(draftPreset, draftCustomSettings);
+		const auto edit = [&](auto field, auto value) {
+			if (shown.*field == value) return;
+			draftCustomSettings.*field = value;
+			draftPreset = Preset::CUSTOM;
+		};
 		if (settingsPage == SettingsPage::RULES) {
-			if (row == 0) draft.periodCount = constrain(draft.periodCount + direction, 1, MAX_PERIODS);
-			if (row == 1) draft.timeoutCount = constrain(draft.timeoutCount + direction, 0, UNLIMITED_TIMEOUTS);
-			if (row == 2 && x >= 100 && x <= 366) draft.jrda = !draft.jrda;
-			if (row == 3 && x >= 100 && x <= 366) {
-				draft = GameSettings{};
-				defaultsStaged = true;
-			}
-		} else if (row == 0) {
-			draft.periodMinutes = constrain(draft.periodMinutes + direction, 5, 60);
-		} else if (row == 1) {
-			draft.jamSeconds = constrain(draft.jamSeconds + direction * 5, 15, 180);
-		} else if (row == 2) {
-			draft.timeoutSeconds = constrain(draft.timeoutSeconds + direction * 5, 15, 180);
+			if (row == 0) edit(&GameSettings::periodCount, constrain(shown.periodCount + direction, 1, MAX_PERIODS));
+			if (row == 1) edit(&GameSettings::timeoutCount, constrain(shown.timeoutCount + direction, 0, UNLIMITED_TIMEOUTS));
+			if (row == 2 && x >= 100 && x <= 366) edit(&GameSettings::jrda, !shown.jrda);
+		} else {
+			if (row == 0) edit(&GameSettings::periodMinutes, constrain(shown.periodMinutes + direction, 5, 60));
+			if (row == 1) edit(&GameSettings::jamSeconds, constrain(shown.jamSeconds + direction * 5, 15, 180));
+			if (row == 2) edit(&GameSettings::timeoutSeconds, constrain(shown.timeoutSeconds + direction * 5, 15, 180));
 		}
 	}
 
@@ -1191,11 +1234,11 @@ namespace {
 		}
 		if (settingsAvailable() && adjustmentOverlay == AdjustmentOverlay::NONE &&
 				(input.openSettings || (state == GameState::WAIT && input.timeout))) {
-			draft = settings;
-			settingsPage = SettingsPage::CLOCKS;
+			draftPreset = preset;
+			draftCustomSettings = customSettings;
+			settingsPage = SettingsPage::PRESETS;
 			touchSetup = TouchSetup::MENU;
 			touchNotice = "";
-			defaultsStaged = false;
 			settingsOpen = true;
 			updateTimeoutClock();
 			return;
@@ -1285,7 +1328,7 @@ namespace {
 			break;
 
 			case GameState::TIMEOUT:
-				if (input.next || input.previous) {
+				if (preset != Preset::SEVENS && (input.next || input.previous)) {
 					clearPendingTimeoutSelection();
 					// don't let an already elapsed team timeout end the interruption
 					// while cycling past it to reach Injury
@@ -1791,27 +1834,40 @@ namespace {
 			drawTouchSettings();
 			return;
 		}
+		if (settingsPage == SettingsPage::PRESETS) {
+			drawMenuHeader("SETTINGS", "PRESETS");
+			for (int row = 0; row < PRESET_COUNT; ++row) {
+				const bool selected = static_cast<Preset>(row) == draftPreset;
+				const int y = menuRowY(row);
+				drawMenuButton(MENU_CENTER, y, PRESET_BUTTON_WIDTH, PRESET_LABELS[row], selected ? COLOR_MINT : WHITE);
+				if (selected) canvas.drawRoundRect(MENU_CENTER - PRESET_BUTTON_WIDTH / 2, y - 25,
+					PRESET_BUTTON_WIDTH, 50, 14, COLOR_MINT);
+			}
+			drawMenuActions(true);
+			return;
+		}
+		const GameSettings shown = settingsForPreset(draftPreset, draftCustomSettings);
 		const bool rulesPage = settingsPage == SettingsPage::RULES;
-		drawMenuHeader("SETTINGS", rulesPage ? "RULES" : "CLOCKS");
+		drawMenuHeader(PRESET_LABELS[static_cast<int>(draftPreset)], rulesPage ? "RULES" : "CLOCKS");
 		if (rulesPage) {
-			drawNumberRow(0, "PERIODS", draft.periodCount, 1);
-			if (draft.timeoutCount == UNLIMITED_TIMEOUTS) {
+			drawNumberRow(0, "PERIODS", shown.periodCount, 1);
+			if (shown.timeoutCount == UNLIMITED_TIMEOUTS) {
 				drawMenuRow(1, "TEAM TIMEOUTS");
 				drawInfinity(MENU_CENTER, menuRowY(1) + 10, 4, WHITE);
 			} else {
-				drawNumberRow(1, "TEAM TIMEOUTS", draft.timeoutCount, 1);
+				drawNumberRow(1, "TEAM TIMEOUTS", shown.timeoutCount, 1);
 			}
-			drawMenuButton(MENU_CENTER, menuRowY(2), 266, draft.jrda ? "JRDA: ON" : "JRDA: OFF", draft.jrda ? COLOR_MINT : WHITE);
-			drawMenuButton(MENU_CENTER, menuRowY(3), 266, defaultsStaged ? "DEFAULTS READY" : "RESET DEFAULTS", defaultsStaged ? COLOR_MINT : COLOR_ORANGE);
+			drawMenuButton(MENU_CENTER, menuRowY(2), 266, shown.jrda ? "JRDA: ON" : "JRDA: OFF", shown.jrda ? COLOR_MINT : WHITE);
 		} else {
 			const char* labels[] = {"PERIOD", "JAM", "TEAM TIMEOUT"};
-			const int seconds[] = {draft.periodMinutes * 60, draft.jamSeconds, draft.timeoutSeconds};
+			const int seconds[] = {shown.periodMinutes * 60, shown.jamSeconds, shown.timeoutSeconds};
 			for (int row = 0; row < 3; ++row) {
 				drawMenuRow(row, labels[row]);
 				drawClock(seconds[row] * 1000UL, menuRowY(row) + 10, WHITE, 8);
 			}
 		}
 		drawMenuActions(true);
+		if (draftPreset != Preset::CUSTOM) drawStatusText("EDITS SWITCH TO CUSTOM", 420, COLOR_GRAY, 1);
 	}
 
 	uint32_t mainClockMs() {
@@ -1835,12 +1891,12 @@ namespace {
 		int periodRing = ringPosition(PERIOD_RADIUS, periodClock.remainingMs(), periodClock.durationMs());
 		int phaseRing = 0;
 		int periodNumber = period, jamNumber = jam;
-		SettingsPage page = SettingsPage::CLOCKS;
+		SettingsPage page = SettingsPage::PRESETS;
 		TouchSetup calibration = TouchSetup::MENU;
 		int calibrationTarget = 0;
 		TouchPosition dot{-1, -1};
 		const char* notice = nullptr;
-		bool defaults = false;
+		Preset selectedPreset = Preset::WFTDA;
 		GameSettings values;
 		int hour = 0, minute = 0;
 		uint32_t seconds = 0, resumeMs = 0;
@@ -1876,8 +1932,8 @@ namespace {
 				frame.dot = previewDot;
 				frame.notice = touchNotice;
 			}
-			frame.defaults = defaultsStaged;
-			frame.values = draft;
+			frame.selectedPreset = draftPreset;
+			frame.values = settingsForPreset(draftPreset, draftCustomSettings);
 			return frame;
 		}
 		if (adjustmentOverlay != AdjustmentOverlay::NONE) {
