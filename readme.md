@@ -74,14 +74,17 @@ Use the arrows or swipe horizontally to switch between **Clocks**, **Rules** and
 | Period | 30:00 | 5–60 minutes in 1-minute steps |
 | Jam | 2:00 | 15–180 seconds in 5-second steps |
 | Team timeout | 1:00 | 15–180 seconds in 5-second steps |
+| Periods | 2 | 1 or 2 |
 | Timeouts per team | 3 | 0, 1, 2, 3 or unlimited (∞) |
 | JRDA | Off | Enables Sudden Scoring and Injury Timeout controls |
 
-**Done** applies and saves game changes. **Cancel** or either physical button discards them from the main settings pages. **Reset Defaults** on the Rules page restores all five defaults when you press **Done**. It leaves sound, vibration and brightness unchanged.
+**Done** applies and saves game changes. **Cancel** or either physical button discards them from the main settings pages. **Reset Defaults** on the Rules page restores the game defaults when you press **Done**. It leaves sound, vibration and brightness unchanged.
 
 Game settings and device preferences survive sleep, power-off and battery depletion. The current game still resets. Erasing flash also clears saved settings.
 
 Active clocks keep their current duration. New lengths apply to the next period, jam or team timeout. If a team timeout expires while Settings is open, the overlay closes and discards unconfirmed changes.
+
+Set **Periods** to 1 on the Rules page to go straight to **End of Game** after the first period.
 
 Each team starts with the selected number of `T` markers. Changing a finite allowance preserves timeouts already used. Zero disables team timeouts. With unlimited timeouts, the `T` and infinity symbol stay available after each use.
 

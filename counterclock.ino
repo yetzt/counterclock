@@ -3,6 +3,7 @@
 #include <Preferences.h>
 #include <Wire.h>
 #include <esp_sleep.h>
+#include <stddef.h>
 
 #include "CounterClockTimer.h"
 #include "CounterClockFont.h"
@@ -45,7 +46,8 @@ namespace {
 		Serial.println("Sleep cancelled: PM1 shutdown failed");
 	}
 
-	// clock durations and timeout limits
+	// clock durations and game rules
+	constexpr int MAX_PERIODS = 2;
 	constexpr int UNLIMITED_TIMEOUTS = 4;
 	struct GameSettings {
 		int periodMinutes = 30;
@@ -53,6 +55,7 @@ namespace {
 		int timeoutSeconds = 60;
 		int timeoutCount = 3;
 		bool jrda = false;
+		int periodCount = MAX_PERIODS;
 		bool operator==(const GameSettings&) const = default;
 	};
 	GameSettings settings, draft;
@@ -219,23 +222,28 @@ namespace {
 
 	// store one versioned NVS record so a confirmed edit is committed as a unit
 	// only configuration belongs here, never the draft or current game state
-	constexpr char SETTINGS_KEY[] = "config_v1";
+	constexpr char SETTINGS_KEY[] = "config_v2";
+	constexpr char LEGACY_SETTINGS_KEY[] = "config_v1";
 	struct SavedSettings {
 		uint8_t periodMinutes, jamSeconds, timeoutSeconds, timeoutCount, jrda;
 		Volume volume;
 		Brightness brightness;
 		uint8_t buzz;
+		uint8_t periodCount = MAX_PERIODS;
 
 		bool valid() const {
 			return periodMinutes >= 5 && periodMinutes <= 60 &&
 				jamSeconds >= 15 && jamSeconds <= 180 && jamSeconds % 5 == 0 &&
 				timeoutSeconds >= 15 && timeoutSeconds <= 180 && timeoutSeconds % 5 == 0 &&
 				timeoutCount <= UNLIMITED_TIMEOUTS && jrda <= 1 && buzz <= 1 &&
+				periodCount >= 1 && periodCount <= MAX_PERIODS &&
 				(volume == Volume::MUTED || volume == Volume::NORMAL || volume == Volume::LOUD) &&
 				(brightness == Brightness::DIM || brightness == Brightness::MEDIUM || brightness == Brightness::FULL);
 		}
 	};
-	static_assert(sizeof(SavedSettings) == 8, "Unexpected settings layout");
+	// v1 records end just before periodCount; loading one keeps the two-period default
+	constexpr size_t LEGACY_SETTINGS_SIZE = offsetof(SavedSettings, periodCount);
+	static_assert(LEGACY_SETTINGS_SIZE == 8 && sizeof(SavedSettings) == 9, "Unexpected settings layout");
 	Preferences preferences;
 	SavedSettings lastSaved{};
 	bool preferencesReady = false;
@@ -269,14 +277,18 @@ namespace {
 			Serial.println("Settings storage unavailable; using defaults");
 			return;
 		}
-		if (!preferences.isKey(SETTINGS_KEY)) return;
+		const bool legacy = !preferences.isKey(SETTINGS_KEY);
+		const char* key = legacy ? LEGACY_SETTINGS_KEY : SETTINGS_KEY;
+		if (!preferences.isKey(key)) return;
+		const size_t size = legacy ? LEGACY_SETTINGS_SIZE : sizeof(SavedSettings);
 		SavedSettings saved{};
-		if (preferences.getBytes(SETTINGS_KEY, &saved, sizeof(saved)) != sizeof(saved) || !saved.valid()) {
+		if (preferences.getBytes(key, &saved, size) != size || !saved.valid()) {
 			Serial.println("Invalid saved settings; using defaults");
 			return;
 		}
 		lastSaved = saved;
-		settings = {saved.periodMinutes, saved.jamSeconds, saved.timeoutSeconds, saved.timeoutCount, saved.jrda != 0};
+		settings = {saved.periodMinutes, saved.jamSeconds, saved.timeoutSeconds, saved.timeoutCount,
+			saved.jrda != 0, saved.periodCount};
 		volume = saved.volume;
 		brightness = saved.brightness;
 		buzzEnabled = saved.buzz != 0;
@@ -286,7 +298,7 @@ namespace {
 		const SavedSettings saved{
 			static_cast<uint8_t>(settings.periodMinutes), static_cast<uint8_t>(settings.jamSeconds),
 			static_cast<uint8_t>(settings.timeoutSeconds), static_cast<uint8_t>(settings.timeoutCount),
-			settings.jrda, volume, brightness, buzzEnabled
+			settings.jrda, volume, brightness, buzzEnabled, static_cast<uint8_t>(settings.periodCount)
 		};
 		if (memcmp(&saved, &lastSaved, sizeof(saved)) == 0) return;
 		if (!preferencesReady || preferences.putBytes(SETTINGS_KEY, &saved, sizeof(saved)) != sizeof(saved)) {
@@ -572,12 +584,17 @@ namespace {
 	constexpr int MENU_ACTION_Y = 378;
 
 	int menuRowY(int row) {
+		if (settingsOpen && settingsPage == SettingsPage::RULES) {
+			constexpr int rulesRows[] = {143, 216, 273, 324};
+			return rulesRows[row];
+		}
 		return settingsOpen ? 150 + 80 * row : 175 + 110 * row;
 	}
 
 	int menuRowAt(int y) {
-		const int count = settingsOpen ? 3 : 2;
-		const int halfHeight = settingsOpen ? 40 : 48;
+		const bool rulesPage = settingsOpen && settingsPage == SettingsPage::RULES;
+		const int count = rulesPage ? 4 : (settingsOpen ? 3 : 2);
+		const int halfHeight = rulesPage ? 25 : (settingsOpen ? 40 : 48);
 		for (int row = 0; row < count; ++row) {
 			const int offset = y - menuRowY(row);
 			if (offset >= -halfHeight && offset < halfHeight) return row;
@@ -700,7 +717,7 @@ namespace {
 			const int row = menuRowAt(touchStartY);
 			const bool onOverlayAdjustButton = row >= 0 && menuDirection(touchStartX) != 0 &&
 				(!settingsOpen || settingsPage == SettingsPage::CLOCKS ||
-					(settingsPage == SettingsPage::RULES && row == 0));
+					(settingsPage == SettingsPage::RULES && row <= 1));
 			if (onOverlayAdjustButton && heldFor >= OVERLAY_REPEAT_START_MS &&
 					(overlayRepeatNextAt == 0 || millis() >= overlayRepeatNextAt)) {
 				input.overlayTap = true;
@@ -914,7 +931,8 @@ namespace {
 				break;
 			case AdjustmentOverlay::GAME_NUMBERS:
 				if (row == 0) {
-					period = constrain(period + direction, 1, 2);
+					// lowering the configured count can leave period two in progress
+					period = constrain(period + direction, 1, max(period, settings.periodCount));
 				} else {
 					jam = constrain(jam + direction, 0, 99);
 					rollbackEarlyJam = false;
@@ -984,7 +1002,7 @@ namespace {
 	// move to halftime or end-of-game and signal the transition
 	void finishPeriod() {
 		interruptedJamMs = 0;
-		state = period == 1 ? GameState::HALFTIME : GameState::END;
+		state = !overtime && period < settings.periodCount ? GameState::HALFTIME : GameState::END;
 		halftimeClock.reset();
 		if (state == GameState::HALFTIME) halftimeClock.start();
 		queueFeedback(FeedbackSignal::ROLLING_WHISTLE);
@@ -1112,6 +1130,10 @@ namespace {
 				if (!settings.jrda && timeoutMode == TimeoutMode::INJURY) timeoutMode = TimeoutMode::OFFICIAL;
 				if (state == GameState::WAIT) periodClock.setDuration(settings.periodMinutes * 60000UL);
 				if (timeoutMode != TimeoutMode::TEAM) activeTimeoutMs = settings.timeoutSeconds * 1000UL;
+				if (state == GameState::HALFTIME && period >= settings.periodCount) {
+					halftimeClock.reset();
+					state = GameState::END;
+				}
 			}
 			settingsOpen = false;
 			return;
@@ -1133,9 +1155,10 @@ namespace {
 		const int direction = menuDirection(x);
 		defaultsStaged = false;
 		if (settingsPage == SettingsPage::RULES) {
-			if (row == 0) draft.timeoutCount = constrain(draft.timeoutCount + direction, 0, UNLIMITED_TIMEOUTS);
-			if (row == 1 && x >= 100 && x <= 366) draft.jrda = !draft.jrda;
-			if (row == 2 && x >= 100 && x <= 366) {
+			if (row == 0) draft.periodCount = constrain(draft.periodCount + direction, 1, MAX_PERIODS);
+			if (row == 1) draft.timeoutCount = constrain(draft.timeoutCount + direction, 0, UNLIMITED_TIMEOUTS);
+			if (row == 2 && x >= 100 && x <= 366) draft.jrda = !draft.jrda;
+			if (row == 3 && x >= 100 && x <= 366) {
 				draft = GameSettings{};
 				defaultsStaged = true;
 			}
@@ -1771,14 +1794,15 @@ namespace {
 		const bool rulesPage = settingsPage == SettingsPage::RULES;
 		drawMenuHeader("SETTINGS", rulesPage ? "RULES" : "CLOCKS");
 		if (rulesPage) {
+			drawNumberRow(0, "PERIODS", draft.periodCount, 1);
 			if (draft.timeoutCount == UNLIMITED_TIMEOUTS) {
-				drawMenuRow(0, "TEAM TIMEOUTS");
-				drawInfinity(MENU_CENTER, menuRowY(0) + 10, 4, WHITE);
+				drawMenuRow(1, "TEAM TIMEOUTS");
+				drawInfinity(MENU_CENTER, menuRowY(1) + 10, 4, WHITE);
 			} else {
-				drawNumberRow(0, "TEAM TIMEOUTS", draft.timeoutCount, 1);
+				drawNumberRow(1, "TEAM TIMEOUTS", draft.timeoutCount, 1);
 			}
-			drawMenuButton(MENU_CENTER, menuRowY(1), 266, draft.jrda ? "JRDA: ON" : "JRDA: OFF", draft.jrda ? COLOR_MINT : WHITE);
-			drawMenuButton(MENU_CENTER, menuRowY(2), 266, defaultsStaged ? "DEFAULTS READY" : "RESET DEFAULTS", defaultsStaged ? COLOR_MINT : COLOR_ORANGE);
+			drawMenuButton(MENU_CENTER, menuRowY(2), 266, draft.jrda ? "JRDA: ON" : "JRDA: OFF", draft.jrda ? COLOR_MINT : WHITE);
+			drawMenuButton(MENU_CENTER, menuRowY(3), 266, defaultsStaged ? "DEFAULTS READY" : "RESET DEFAULTS", defaultsStaged ? COLOR_MINT : COLOR_ORANGE);
 		} else {
 			const char* labels[] = {"PERIOD", "JAM", "TEAM TIMEOUT"};
 			const int seconds[] = {draft.periodMinutes * 60, draft.jamSeconds, draft.timeoutSeconds};
