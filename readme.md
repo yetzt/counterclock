@@ -71,7 +71,7 @@ Use the arrows or swipe horizontally to switch between **Clocks**, **Rules** and
 
 | Setting | Default | Options |
 |---|---|---|
-| Period | 30:00 | 5–60 minutes in 5-minute steps |
+| Period | 30:00 | 5–60 minutes in 1-minute steps |
 | Jam | 2:00 | 15–180 seconds in 5-second steps |
 | Team timeout | 1:00 | 15–180 seconds in 5-second steps |
 | Timeouts per team | 3 | 0, 1, 2, 3 or unlimited (∞) |
@@ -171,6 +171,7 @@ The Ready screen shows the firmware version. `fla.sh` injects the current git re
 * [x] Improve Settings Overlay Positioning
 * [x] JRDA mode with Sudden Scoring and Jam Resume after Injury Calloffs
 * [x] Touch Calibration
+* [ ] Sevens Mode
 * [ ] Website Docs with Webflash
 * [ ] Wifi connection, CRG Sync
 * [ ] Write Manual

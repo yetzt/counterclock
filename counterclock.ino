@@ -227,7 +227,7 @@ namespace {
 		uint8_t buzz;
 
 		bool valid() const {
-			return periodMinutes >= 5 && periodMinutes <= 60 && periodMinutes % 5 == 0 &&
+			return periodMinutes >= 5 && periodMinutes <= 60 &&
 				jamSeconds >= 15 && jamSeconds <= 180 && jamSeconds % 5 == 0 &&
 				timeoutSeconds >= 15 && timeoutSeconds <= 180 && timeoutSeconds % 5 == 0 &&
 				timeoutCount <= UNLIMITED_TIMEOUTS && jrda <= 1 && buzz <= 1 &&
@@ -1140,7 +1140,7 @@ namespace {
 				defaultsStaged = true;
 			}
 		} else if (row == 0) {
-			draft.periodMinutes = constrain(draft.periodMinutes + direction * 5, 5, 60);
+			draft.periodMinutes = constrain(draft.periodMinutes + direction, 5, 60);
 		} else if (row == 1) {
 			draft.jamSeconds = constrain(draft.jamSeconds + direction * 5, 15, 180);
 		} else if (row == 2) {
